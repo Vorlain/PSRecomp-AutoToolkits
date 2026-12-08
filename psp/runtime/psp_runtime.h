@@ -1,0 +1,69 @@
+﻿#pragma once
+#include "psp_window.h"
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <functional>
+
+class PspRuntime;
+
+struct PspCpu {
+    uint32_t r[32]{};
+    float f[32]{};
+    float v[128]{}; // Allegrex 128-float VFPU register bank
+    uint32_t fcr31 = 0;
+    bool fcond = false;
+    uint32_t hi = 0, lo = 0, pc = 0;
+    bool running = true;
+    int exit_code = 0;
+    PspRuntime* rt = nullptr;
+
+    inline void set(uint32_t idx, uint32_t val) { if (idx != 0) r[idx] = val; }
+    uint8_t read8(uint32_t addr) const;
+    uint16_t read16(uint32_t addr) const;
+    uint32_t read32(uint32_t addr) const;
+    void write8(uint32_t addr, uint8_t val);
+    void write16(uint32_t addr, uint16_t val);
+    void write32(uint32_t addr, uint32_t val);
+    void vfpu_load_q(uint32_t vt, uint32_t addr);
+    void vfpu_store_q(uint32_t vt, uint32_t addr);
+    void vfpu_exec(uint32_t word);
+    void call(uint32_t target);
+    void jump(uint32_t target);
+    void call_import(uint32_t stub_pc);
+    void syscall(uint32_t code);
+};
+
+struct PspImportEntry { std::string library, nid, name; };
+struct PspThreadEntry { uint32_t entry = 0, stack_size = 0x10000; std::string name; };
+
+class PspRuntime {
+public:
+    static constexpr uint32_t RAM_BASE = 0x08000000u, RAM_SIZE = 0x02000000u;
+    static constexpr uint32_t VRAM_BASE = 0x04000000u, VRAM_SIZE = 0x00200000u;
+    static constexpr uint32_t SPAD_BASE = 0x00010000u, SPAD_SIZE = 0x00004000u;
+
+    std::vector<uint8_t> ram, vram, spad;
+    std::string asset_dir, game_data_dir = "GameData";
+    uint32_t heap_ptr = 0x08900000u, frame_count = 0;
+    int next_uid = 0x100;
+    PspHostPlatform host;
+
+    std::unordered_map<uint32_t, std::function<void(PspCpu&)>> funcs;
+    std::unordered_map<uint32_t, PspImportEntry> imports;
+    std::unordered_map<int, FILE*> open_files;
+    std::unordered_map<int, PspThreadEntry> threads;
+
+    PspRuntime();
+    ~PspRuntime();
+    uint8_t* translate_ptr(uint32_t addr);
+    const uint8_t* translate_ptr(uint32_t addr) const;
+    void load_segment(const std::string& filename, uint32_t vaddr, uint32_t filesz, uint32_t memsz);
+    void register_func(uint32_t vaddr, std::function<void(PspCpu&)> fn);
+    void register_import(uint32_t stub_pc, const std::string& lib, const std::string& nid, const std::string& name);
+    uint32_t alloc_mem(uint32_t size, uint32_t align = 16);
+    int run(uint32_t entry_pc, uint32_t gp);
+    void dispatch_hle(const PspImportEntry& imp, PspCpu& cpu);
+};

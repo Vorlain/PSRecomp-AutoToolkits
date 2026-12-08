@@ -1,0 +1,16 @@
+*.iso
+*.bin
+*.gde
+*.erx
+*.irx
+*.img
+SLUS_*
+SLES_*
+SLPM_*
+build/
+port/gen/
+GameData/
+*.log
+auto_inspect.txt
+fault_log.txt
+watcher_log.txt

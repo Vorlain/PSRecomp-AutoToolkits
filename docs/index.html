@@ -1,0 +1,43 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PSRecomp-AutoToolkits — Automated PS2 &amp; PSP Static Recompilers</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0d1117; color: #e6edf3; max-width: 900px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }
+    h1, h2 { color: #58a6ff; }
+    .badge { display: inline-block; background: #1f6feb; color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 18px 22px; margin: 18px 0; }
+    code, pre { background: #010409; border: 1px solid #30363d; border-radius: 6px; padding: 2px 6px; font-family: ui-monospace, monospace; }
+    pre { padding: 14px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <span class="badge">v1.0.0 • Clean-Room C++20 &amp; Python Monorepo</span>
+  <h1>PSRecomp-AutoToolkits</h1>
+  <p>Automated <strong>PlayStation 2</strong> and <strong>PlayStation Portable</strong> static recompilation toolkits with clean-room C++20 virtual hardware runtimes.</p>
+
+  <div class="card">
+    <h2>Native PlayStation Controller Support (All PS2 &amp; PSP Games)</h2>
+    <p>Plug-and-play USB and Bluetooth support for <strong>DualShock 3, DualShock 4, DualSense (PS5), and generic PlayStation controllers</strong> across all recompiled <strong>PS2 and PSP games</strong>, alongside simultaneous XInput and Keyboard fallback.</p>
+  </div>
+
+  <div class="card">
+    <h2>PS2Recomp-AutoToolkit (<code>ps2/</code>)</h2>
+    <ul>
+      <li><strong>Emotion Engine R5900 + VU0/VU1 Lifter:</strong> Static MIPS-to-C++ translation with 128-bit MMI and vector unit support.</li>
+      <li><strong>Graphics Synthesizer &amp; IOP Runtime:</strong> OpenGL GS renderer, DMAC/VIF1/GIF pipeline, ISO9660 disc loader, Memory Card I/O, and WinSock2 networking.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>PSPRecomp-AutoToolkit (<code>psp/</code>)</h2>
+    <pre>python psp/src/psp_recomp_pipeline.py path/to/game.cso build/my_psp_game</pre>
+    <ul>
+      <li><strong>CSO / ISO / ELF One-Command Pipeline:</strong> Built-in CISO block decompressor, ISO9660 <code>BOOT.BIN</code> extractor, and <code>46,025+</code> resolved Sony NIDs.</li>
+      <li><strong>Native VRAM Presenter &amp; PCM Audio:</strong> 960&times;544 2x framebuffer window and 44.1 kHz audio with zero external dependencies.</li>
+    </ul>
+  </div>
+</body>
+</html>

@@ -1,0 +1,127 @@
+﻿#include "psp_runtime.h"
+#include <bit>
+#include <cstring>
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+PspRuntime::PspRuntime() : ram(RAM_SIZE, 0), vram(VRAM_SIZE, 0), spad(SPAD_SIZE, 0) {}
+PspRuntime::~PspRuntime() {
+    for (auto& [fd, fp] : open_files) if (fp) std::fclose(fp);
+    host.shutdown();
+}
+
+uint8_t* PspRuntime::translate_ptr(uint32_t addr) {
+    uint32_t phys = addr & 0x3FFFFFFFu;
+    if (phys >= RAM_BASE && phys < RAM_BASE + RAM_SIZE) return ram.data() + (phys - RAM_BASE);
+    if (phys >= VRAM_BASE && phys < VRAM_BASE + VRAM_SIZE) return vram.data() + (phys - VRAM_BASE);
+    if (phys >= SPAD_BASE && phys < SPAD_BASE + SPAD_SIZE) return spad.data() + (phys - SPAD_BASE);
+    return nullptr;
+}
+const uint8_t* PspRuntime::translate_ptr(uint32_t addr) const { return const_cast<PspRuntime*>(this)->translate_ptr(addr); }
+
+uint8_t PspCpu::read8(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); return p ? *p : 0; }
+uint16_t PspCpu::read16(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); uint16_t v = 0; if (p) std::memcpy(&v, p, 2); return v; }
+uint32_t PspCpu::read32(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); uint32_t v = 0; if (p) std::memcpy(&v, p, 4); return v; }
+void PspCpu::write8(uint32_t addr, uint8_t val) { if (uint8_t* p = rt->translate_ptr(addr)) *p = val; }
+void PspCpu::write16(uint32_t addr, uint16_t val) { if (uint8_t* p = rt->translate_ptr(addr)) std::memcpy(p, &val, 2); }
+void PspCpu::write32(uint32_t addr, uint32_t val) { if (uint8_t* p = rt->translate_ptr(addr)) std::memcpy(p, &val, 4); }
+
+void PspCpu::vfpu_load_q(uint32_t vt, uint32_t addr) {
+    for (uint32_t i = 0; i < 4; ++i) v[(vt + i) & 127u] = std::bit_cast<float>(read32(addr + i * 4));
+}
+void PspCpu::vfpu_store_q(uint32_t vt, uint32_t addr) {
+    for (uint32_t i = 0; i < 4; ++i) write32(addr + i * 4, std::bit_cast<uint32_t>(v[(vt + i) & 127u]));
+}
+void PspCpu::vfpu_exec(uint32_t) {}
+
+void PspCpu::call(uint32_t target) {
+    if (!running) return;
+    if (auto it = rt->imports.find(target); it != rt->imports.end()) { rt->dispatch_hle(it->second, *this); return; }
+    if (auto it = rt->funcs.find(target); it != rt->funcs.end()) { it->second(*this); return; }
+    std::printf("[WARN] Unresolved indirect call to 0x%08X\n", target);
+}
+void PspCpu::jump(uint32_t target) { call(target); }
+void PspCpu::call_import(uint32_t stub_pc) { if (running) if (auto it = rt->imports.find(stub_pc); it != rt->imports.end()) rt->dispatch_hle(it->second, *this); }
+void PspCpu::syscall(uint32_t code) { std::printf("[SYSCALL] 0x%05X\n", code); r[2] = 0; }
+
+void PspRuntime::load_segment(const std::string& filename, uint32_t vaddr, uint32_t filesz, uint32_t memsz) {
+    uint8_t* dst = translate_ptr(vaddr);
+    if (!dst) return;
+    std::memset(dst, 0, memsz);
+    if (FILE* f = std::fopen((fs::path(asset_dir) / filename).string().c_str(), "rb")) { std::fread(dst, 1, filesz, f); std::fclose(f); }
+}
+void PspRuntime::register_func(uint32_t vaddr, std::function<void(PspCpu&)> fn) { funcs[vaddr] = std::move(fn); }
+void PspRuntime::register_import(uint32_t stub_pc, const std::string& lib, const std::string& nid, const std::string& name) { imports[stub_pc] = {lib, nid, name}; }
+uint32_t PspRuntime::alloc_mem(uint32_t size, uint32_t align) { heap_ptr = (heap_ptr + (align - 1)) & ~(align - 1); uint32_t out = heap_ptr; heap_ptr += size; return out; }
+
+int PspRuntime::run(uint32_t entry_pc, uint32_t gp) {
+    PspCpu cpu{}; cpu.rt = this; cpu.r[28] = gp; cpu.r[29] = 0x09FFF000u;
+    cpu.call(entry_pc);
+    return cpu.exit_code;
+}
+
+void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
+    const std::string& fn = imp.name;
+    if (fn == "sceKernelCreateThread") {
+        int thid = next_uid++;
+        threads[thid] = PspThreadEntry{cpu.r[5], cpu.r[7], "psp_thread"};
+        cpu.r[2] = (uint32_t)thid;
+    } else if (fn == "sceKernelStartThread") {
+        int thid = (int)cpu.r[4];
+        if (auto it = threads.find(thid); it != threads.end() && it->second.entry != 0) {
+            PspCpu tcpu = cpu; tcpu.r[4] = cpu.r[5]; tcpu.r[5] = cpu.r[6];
+            tcpu.r[29] = alloc_mem(it->second.stack_size, 16) + it->second.stack_size - 16;
+            tcpu.call(it->second.entry);
+            if (!tcpu.running) { cpu.running = false; cpu.exit_code = tcpu.exit_code; }
+        }
+        cpu.r[2] = 0;
+    } else if (fn == "sceKernelCreateSema" || fn == "sceKernelCreateEventFlag" || fn == "sceKernelCreateCallback") {
+        cpu.r[2] = (uint32_t)(next_uid++);
+    } else if (fn == "sceKernelAllocPartitionMemory") {
+        uint32_t addr = alloc_mem(cpu.r[6], 64); int uid = next_uid++;
+        cpu.write32(0x08800000u + (uid & 0xFFF) * 4, addr); cpu.r[2] = (uint32_t)uid;
+    } else if (fn == "sceKernelGetBlockHeadAddr") {
+        cpu.r[2] = cpu.read32(0x08800000u + ((int)cpu.r[4] & 0xFFF) * 4);
+    } else if (fn == "sceKernelMaxFreeMemSize" || fn == "sceKernelTotalFreeMemSize") {
+        cpu.r[2] = (RAM_BASE + RAM_SIZE) - heap_ptr;
+    } else if (fn == "sceIoOpen") {
+        const char* raw = reinterpret_cast<const char*>(translate_ptr(cpu.r[4]));
+        std::string p = raw ? raw : "";
+        if (auto pos = p.find(':'); pos != std::string::npos) p = p.substr(pos + 1);
+        while (!p.empty() && (p[0] == '/' || p[0] == '\\')) p.erase(0, 1);
+        FILE* fp = std::fopen((fs::path(game_data_dir) / p).string().c_str(), (cpu.r[5] & 2) ? "wb+" : "rb");
+        if (!fp) cpu.r[2] = 0x80010002u;
+        else { int fd = next_uid++; open_files[fd] = fp; cpu.r[2] = (uint32_t)fd; }
+    } else if (fn == "sceIoRead") {
+        auto it = open_files.find((int)cpu.r[4]); uint8_t* dst = translate_ptr(cpu.r[5]);
+        cpu.r[2] = (it != open_files.end() && it->second && dst) ? (uint32_t)std::fread(dst, 1, cpu.r[6], it->second) : 0x80010009u;
+    } else if (fn == "sceIoClose") {
+        if (auto it = open_files.find((int)cpu.r[4]); it != open_files.end()) { if (it->second) std::fclose(it->second); open_files.erase(it); }
+        cpu.r[2] = 0;
+    } else if (fn == "sceGeEdramGetAddr") { cpu.r[2] = VRAM_BASE; }
+    else if (fn == "sceGeEdramGetSize") { cpu.r[2] = VRAM_SIZE; }
+    else if (fn == "sceDisplaySetFrameBuf") {
+        host.fb_addr = cpu.r[4]; host.fb_stride = (int)cpu.r[5]; host.fb_pixel_format = (int)cpu.r[6];
+        host.present_vram(vram.data(), VRAM_SIZE); cpu.r[2] = 0;
+    } else if (fn == "sceDisplayWaitVblankStart") {
+        frame_count++; host.present_vram(vram.data(), VRAM_SIZE);
+        if (!host.pump_messages()) cpu.running = false;
+        cpu.r[2] = 0;
+    } else if (fn == "sceCtrlReadBufferPositive" || fn == "sceCtrlPeekBufferPositive") {
+        PspPadState st = host.poll_controller();
+        if (uint8_t* pad = translate_ptr(cpu.r[4])) {
+            std::memset(pad, 0, 16);
+            cpu.write32(cpu.r[4], frame_count * 16667u);
+            cpu.write32(cpu.r[4] + 4, st.buttons);
+            pad[8] = st.lx; pad[9] = st.ly;
+        }
+        cpu.r[2] = 1;
+    } else if (fn == "sceAudioOutputBlocking" || fn == "sceAudioOutputPannedBlocking") {
+        uint32_t buf_addr = (fn == "sceAudioOutputBlocking") ? cpu.r[6] : cpu.r[7];
+        host.play_audio_pcm16(reinterpret_cast<const int16_t*>(translate_ptr(buf_addr)), 1024, 2);
+        cpu.r[2] = 0;
+    } else if (fn == "sceKernelExitGame") {
+        cpu.exit_code = (int)cpu.r[4]; cpu.running = false;
+    } else { cpu.r[2] = 0; }
+}

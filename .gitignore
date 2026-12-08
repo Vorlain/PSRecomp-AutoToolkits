@@ -1,0 +1,13 @@
+﻿build/
+out/
+*.iso
+*.cso
+*.pbp
+*.bin
+*.prx
+*.elf
+*.exe
+*.obj
+*.o
+__pycache__/
+*.pyc

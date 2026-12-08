@@ -1,0 +1,17 @@
+﻿name: PSRecomp Monorepo CI
+on: [push, pull_request]
+jobs:
+  test-all:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run PSP Static Recompiler End-to-End Test
+        run: python psp/tests/run_self_test.py
+      - name: Build & Run PS2 Virtual Hardware & Controller Test
+        run: |
+          cmake -S ps2/ps2_cpp -B build/ps2
+          cmake --build build/ps2 --config Release
+          ./build/ps2/Release/ps2_hw_test.exe
