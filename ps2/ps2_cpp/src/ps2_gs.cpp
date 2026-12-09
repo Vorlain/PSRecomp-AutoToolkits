@@ -1,3 +1,4 @@
+﻿#include "ps2_render_audit.hpp"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <gl/gl.h>
@@ -227,3 +228,4 @@ void GraphicsSynthesizer::pump_frame() {
 }
 
 } // namespace ps2
+
