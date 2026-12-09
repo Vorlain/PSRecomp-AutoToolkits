@@ -23,3 +23,16 @@ cmake -S ps2/ps2_cpp -B build/ps2 && cmake --build build/ps2
 
 ## Legal & Clean-Room Notice
 This repository contains **no copyrighted Sony firmware, BIOS, or game assets**. Users must supply their own legally obtained software.
+
+## Automated PS2 GS Render Audit & Diagnostics
+
+The PS2 toolkit includes a built-in, zero-overhead GS diagnostic scanner (`ps2/ps2_cpp/include/ps2_render_audit.hpp`) and automated test runner (`ps2/tools/auto_render_audit.ps1`) to isolate rendering issues in recompiled games:
+
+```powershell
+# Run a 50-second automated capture and generate render_audit.txt
+powershell -ExecutionPolicy Bypass -File ps2/tools/auto_render_audit.ps1 -ExePath path/to/recompiled_game.exe -TimeoutSec 50
+```
+
+- **Flicker & Swap Detection**: Flags mid-frame or clear-only `SwapBuffers` triggers (`DISPFB1`, `DISPFB2`, `CSR`).
+- **Frustum & Saturation-Rail Audit**: Identifies off-screen or 16-bit guard-band saturated vertices per `PRIM` opcode.
+- **Color, Alpha & Texture Checks**: Detects zero-RGB texture modulation (`RGB=0,0,0` with `TME=1`) and unpopulated VRAM blocks.
