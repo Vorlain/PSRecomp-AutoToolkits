@@ -4,7 +4,7 @@ Automated PlayStation 2 (Emotion Engine MIPS R5900 + VU0/VU1 + GS), PlayStation 
 
 ## Included Toolkits
 - **`ps2/` (`PS2Recomp-AutoToolkit`)**: Automated PS2 ELF/ISO static recompiler, Emotion Engine & VU0/VU1 lifter, GS OpenGL hardware renderer, IOP filesystem/memory card/WinSock2 networking runtime, and CMake build system.
-- **psp/ (PSPRecomp-AutoToolkit)**: Automated PSP .cso / .iso / .elf one-command static recompiler, 46,025+ named Sony NID resolver (psp/data/nid_db.json), full Allegrex MIPS32/FPU/VFPU vector & matrix lifter (vadd, vmul, vdot, vtfm4, vhtfm4, vmmul, vsin/vcos/vsqrt, lv.q/sv.q), 3D/2D GE/GU hardware graphics backend (16x8 texture unswizzling, DXT1/3/5 decompression, CLUT palettes, 8-bone skinning & --ge-audit), 8-channel + VAG ADPCM sceSasCore + Windows Media Foundation MP3/AAC/ATRAC3+ BGM audio mixer, real sceUtilitySavedata disk persistence, and Desktop GUI (psp/Launch_PSP_Toolkit.bat).
+- **psp/ (PSPRecomp-AutoToolkit)**: Automated PSP .cso / .iso / .elf one-command static recompiler, 46,025+ named Sony NID resolver (psp/data/nid_db.json), full Allegrex MIPS32/FPU/VFPU vector & matrix lifter (vadd, vmul, vdot, vtfm4, vhtfm4, vmmul, vsin/vcos/vsqrt, lv.q/sv.q), GE display lists, callbacks and sceDisplay through [BaiserPortableGE](https://github.com/vVKamiVv/BaiserPortableGE) (psprecomp's GE interpreter and software rasterizer as a C library, in psp/external; --ge-audit writes its statistics), 8-channel + VAG ADPCM sceSasCore + Windows Media Foundation MP3/AAC/ATRAC3+ BGM audio mixer, real sceUtilitySavedata disk persistence, and Desktop GUI (psp/Launch_PSP_Toolkit.bat).
 - **`ps3-autotoolkit/` (`PS3Recomp-AutoToolkit`)** *(New in v1.1.2)*: Automated PS3 `.pkg`/`.iso`/`PS3_GAME`/`EBOOT.BIN` ingestion, Title Updates & DLC/`.rap` license sync, `SELF`/`SPRX` decryption (`scetool`), `1,573+` named PRX/NID resolver & HLE stub generator (`ps3-autotoolkit/databases/nids.json`), embedded Cell SPU ELF carver & registry, PPU `.opd` function discovery, `.psarc` asset unpacker, CMake/RecompLauncher scaffolding, and desktop GUI (`Launch_PS3_Toolkit.bat`).
 - **`ps4/` (`PS4Recomp-AutoToolkit`)** - **Coming Soon**: Planned PKG/SELF/SPRX ingestion, x86-64 module/NID resolution, and shader/runtime scaffolding.
 
@@ -13,8 +13,12 @@ All runtimes include built-in plug-and-play USB and Bluetooth HID support for **
 
 ## Quick Start
 ```bash
-# Run PSP automated end-to-end recompilation self-test
+# Fetch the submodules (BaiserPortableGE for PSP, ps3recomp for PS3)
+git submodule update --init
+
+# Run PSP automated end-to-end recompilation self-test, and the GE test
 python psp/tests/run_self_test.py
+python psp/tests/run_ge_test.py
 
 # Recompile a user-supplied PSP CSO, ISO, or decrypted ELF
 python psp/src/psp_recomp_pipeline.py path/to/game.cso build/my_psp_game
