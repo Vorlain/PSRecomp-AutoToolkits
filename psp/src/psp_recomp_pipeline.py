@@ -1,4 +1,4 @@
-﻿import os, sys, zlib, shutil, struct, subprocess
+import os, sys, zlib, shutil, struct, subprocess
 from allegrex_to_cpp import PspElfRecompiler
 
 def decompress_cso_to_iso(cso_path, iso_path):
@@ -56,17 +56,19 @@ def build_project(input_path, out_dir):
     rec = PspElfRecompiler(elf_path)
     nf, ni = rec.generate(out_dir)
     rt_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'runtime'))
-    for fn in ('psp_runtime.h', 'psp_runtime.cpp', 'psp_window.h', 'psp_window.cpp', 'main.cpp'):
+    rt_files = ('psp_runtime.h', 'psp_runtime.cpp', 'psp_window.h', 'psp_window.cpp', 'psp_ge_gpu.h', 'psp_ge_gpu.cpp', 'psp_audio_mixer.h', 'psp_audio_mixer.cpp', 'main.cpp')
+    for fn in rt_files:
         shutil.copy2(os.path.join(rt_dir, fn), os.path.join(out_dir, fn))
     open(os.path.join(out_dir, 'CMakeLists.txt'), 'w', encoding='utf-8').write(
         'cmake_minimum_required(VERSION 3.20)\nproject(RecompiledPSP CXX)\nset(CMAKE_CXX_STANDARD 20)\n'
-        'add_executable(recompiled_psp main.cpp psp_runtime.cpp psp_window.cpp recompiled_game.cpp)\n'
+        'add_executable(recompiled_psp main.cpp psp_runtime.cpp psp_window.cpp psp_ge_gpu.cpp psp_audio_mixer.cpp recompiled_game.cpp)\n'
         'if(WIN32)\n  target_link_libraries(recompiled_psp PRIVATE user32 gdi32 winmm)\nendif()\n'
     )
     exe_path = os.path.join(out_dir, 'recompiled_psp.exe')
     cmd = ['g++', '-O2', '-std=c++20', f'-I{out_dir}',
            os.path.join(out_dir, 'main.cpp'), os.path.join(out_dir, 'psp_runtime.cpp'),
-           os.path.join(out_dir, 'psp_window.cpp'), os.path.join(out_dir, 'recompiled_game.cpp'),
+           os.path.join(out_dir, 'psp_window.cpp'), os.path.join(out_dir, 'psp_ge_gpu.cpp'),
+           os.path.join(out_dir, 'psp_audio_mixer.cpp'), os.path.join(out_dir, 'recompiled_game.cpp'),
            '-luser32', '-lgdi32', '-lwinmm', '-o', exe_path]
     subprocess.run(cmd, check=True)
     print(f'[PSPRecomp] Built standalone executable: {exe_path} ({nf} funcs, {ni} HLE imports)')

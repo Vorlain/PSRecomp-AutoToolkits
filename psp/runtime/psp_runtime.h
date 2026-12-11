@@ -1,5 +1,7 @@
-﻿#pragma once
+#pragma once
 #include "psp_window.h"
+#include "psp_ge_gpu.h"
+#include "psp_audio_mixer.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -12,7 +14,7 @@ class PspRuntime;
 struct PspCpu {
     uint32_t r[32]{};
     float f[32]{};
-    float v[128]{}; // Allegrex 128-float VFPU register bank
+    float v[128]{};
     uint32_t fcr31 = 0;
     bool fcond = false;
     uint32_t hi = 0, lo = 0, pc = 0;
@@ -50,6 +52,8 @@ public:
     uint32_t heap_ptr = 0x08900000u, frame_count = 0;
     int next_uid = 0x100;
     PspHostPlatform host;
+    PspGeGpu gpu;
+    PspAudioMixer audio;
 
     std::unordered_map<uint32_t, std::function<void(PspCpu&)>> funcs;
     std::unordered_map<uint32_t, PspImportEntry> imports;

@@ -1,4 +1,4 @@
-﻿#include "psp_runtime.h"
+#include "psp_runtime.h"
 #include <bit>
 #include <cstring>
 #include <filesystem>
@@ -7,6 +7,7 @@ namespace fs = std::filesystem;
 
 PspRuntime::PspRuntime() : ram(RAM_SIZE, 0), vram(VRAM_SIZE, 0), spad(SPAD_SIZE, 0) {}
 PspRuntime::~PspRuntime() {
+    gpu.write_audit_report("ge_render_audit.txt");
     for (auto& [fd, fp] : open_files) if (fp) std::fclose(fp);
     host.shutdown();
 }
@@ -60,7 +61,6 @@ int PspRuntime::run(uint32_t entry_pc, uint32_t gp) {
     cpu.call(entry_pc);
     return cpu.exit_code;
 }
-
 void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
     const std::string& fn = imp.name;
     if (fn == "sceKernelCreateThread") {
@@ -96,31 +96,90 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
     } else if (fn == "sceIoRead") {
         auto it = open_files.find((int)cpu.r[4]); uint8_t* dst = translate_ptr(cpu.r[5]);
         cpu.r[2] = (it != open_files.end() && it->second && dst) ? (uint32_t)std::fread(dst, 1, cpu.r[6], it->second) : 0x80010009u;
+    } else if (fn == "sceIoWrite") {
+        auto it = open_files.find((int)cpu.r[4]); const uint8_t* src = translate_ptr(cpu.r[5]);
+        cpu.r[2] = (it != open_files.end() && it->second && src) ? (uint32_t)std::fwrite(src, 1, cpu.r[6], it->second) : 0x80010009u;
+    } else if (fn == "sceIoLseek" || fn == "sceIoLseek32") {
+        auto it = open_files.find((int)cpu.r[4]);
+        if (it != open_files.end() && it->second) {
+            long off = (fn == "sceIoLseek") ? (long)cpu.r[6] : (long)(int32_t)cpu.r[5];
+            int whence = (fn == "sceIoLseek") ? (int)cpu.r[8] : (int)cpu.r[6];
+            std::fseek(it->second, off, whence);
+            cpu.r[2] = (uint32_t)std::ftell(it->second);
+        } else cpu.r[2] = 0x80010009u;
     } else if (fn == "sceIoClose") {
         if (auto it = open_files.find((int)cpu.r[4]); it != open_files.end()) { if (it->second) std::fclose(it->second); open_files.erase(it); }
         cpu.r[2] = 0;
     } else if (fn == "sceGeEdramGetAddr") { cpu.r[2] = VRAM_BASE; }
     else if (fn == "sceGeEdramGetSize") { cpu.r[2] = VRAM_SIZE; }
-    else if (fn == "sceDisplaySetFrameBuf") {
+    else if (fn == "sceGeListEnQueue" || fn == "sceGeListEnQueueHead") {
+        cpu.r[2] = (uint32_t)gpu.enqueue_list(*this, cpu.r[4], cpu.r[5], fn == "sceGeListEnQueueHead");
+    } else if (fn == "sceGeListUpdateStallAddr") {
+        gpu.execute_list(*this, 0, cpu.r[5]); cpu.r[2] = 0;
+    } else if (fn == "sceGeListSync" || fn == "sceGeDrawSync") {
+        cpu.r[2] = 0;
+    } else if (fn == "sceDisplaySetFrameBuf") {
         host.fb_addr = cpu.r[4]; host.fb_stride = (int)cpu.r[5]; host.fb_pixel_format = (int)cpu.r[6];
         host.present_vram(vram.data(), VRAM_SIZE); cpu.r[2] = 0;
-    } else if (fn == "sceDisplayWaitVblankStart") {
+    } else if (fn == "sceDisplayWaitVblankStart" || fn == "sceDisplayWaitVblankStartCB") {
         frame_count++; host.present_vram(vram.data(), VRAM_SIZE);
         if (!host.pump_messages()) cpu.running = false;
         cpu.r[2] = 0;
-    } else if (fn == "sceCtrlReadBufferPositive" || fn == "sceCtrlPeekBufferPositive") {
+    } else if (fn == "sceCtrlReadBufferPositive" || fn == "sceCtrlPeekBufferPositive" || fn == "sceCtrlReadBufferNegative") {
         PspPadState st = host.poll_controller();
         if (uint8_t* pad = translate_ptr(cpu.r[4])) {
             std::memset(pad, 0, 16);
             cpu.write32(cpu.r[4], frame_count * 16667u);
-            cpu.write32(cpu.r[4] + 4, st.buttons);
+            cpu.write32(cpu.r[4] + 4, (fn == "sceCtrlReadBufferNegative") ? ~st.buttons : st.buttons);
             pad[8] = st.lx; pad[9] = st.ly;
         }
         cpu.r[2] = 1;
-    } else if (fn == "sceAudioOutputBlocking" || fn == "sceAudioOutputPannedBlocking") {
-        uint32_t buf_addr = (fn == "sceAudioOutputBlocking") ? cpu.r[6] : cpu.r[7];
-        host.play_audio_pcm16(reinterpret_cast<const int16_t*>(translate_ptr(buf_addr)), 1024, 2);
+    } else if (fn == "sceAudioChReserve") {
+        cpu.r[2] = (uint32_t)audio.ch_reserve((int)cpu.r[4], cpu.r[5], (int)cpu.r[6]);
+    } else if (fn == "sceAudioChRelease") {
+        cpu.r[2] = (uint32_t)audio.ch_release((int)cpu.r[4]);
+    } else if (fn == "sceAudioSetChannelDataLen") {
+        cpu.r[2] = (uint32_t)audio.set_channel_data_len((int)cpu.r[4], cpu.r[5]);
+    } else if (fn == "sceAudioChangeChannelVolume") {
+        cpu.r[2] = (uint32_t)audio.change_channel_volume((int)cpu.r[4], (int)cpu.r[5], (int)cpu.r[6]);
+    } else if (fn == "sceAudioGetChannelRestLen" || fn == "sceAudioGetChannelRestLength") {
+        cpu.r[2] = (uint32_t)audio.get_channel_rest_len((int)cpu.r[4]);
+    } else if (fn == "sceAudioOutput" || fn == "sceAudioOutputBlocking") {
+        const int16_t* pcm = reinterpret_cast<const int16_t*>(translate_ptr(cpu.r[6]));
+        cpu.r[2] = (uint32_t)audio.output_samples(host, (int)cpu.r[4], (int)cpu.r[5], (int)cpu.r[5], pcm);
+    } else if (fn == "sceAudioOutputPanned" || fn == "sceAudioOutputPannedBlocking") {
+        const int16_t* pcm = reinterpret_cast<const int16_t*>(translate_ptr(cpu.r[7]));
+        cpu.r[2] = (uint32_t)audio.output_samples(host, (int)cpu.r[4], (int)cpu.r[5], (int)cpu.r[6], pcm);
+    } else if (fn == "__sceSasInit") {
+        audio.sas_init(cpu.r[5]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetVoicePCM") {
+        audio.sas_set_voice_pcm((int)cpu.r[5], cpu.r[6], cpu.r[7]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetKeyOn") {
+        audio.sas_set_key_on(cpu.r[5]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetKeyOff") {
+        audio.sas_set_key_off(cpu.r[5]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetPitch") {
+        audio.sas_set_pitch((int)cpu.r[5], cpu.r[6]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetVolume") {
+        audio.sas_set_volume((int)cpu.r[5], (int)cpu.r[6], (int)cpu.r[7]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasCore" || fn == "__sceSasCoreWithMix") {
+        int16_t* out = reinterpret_cast<int16_t*>(translate_ptr(cpu.r[5]));
+        audio.sas_core_mix(ram.data(), RAM_BASE, RAM_SIZE, out);
+        if (out) host.play_audio_pcm16(out, (int)audio.sas_grain_samples, 2);
         cpu.r[2] = 0;
+    } else if (fn == "sceAtracSetDataAndGetID") {
+        cpu.r[2] = 1;
+    } else if (fn == "sceAtracDecodeData") {
+        if (uint8_t* out = translate_ptr(cpu.r[5])) std::memset(out, 0, 2048 * 4);
+        cpu.write32(cpu.r[6], 2048); cpu.write32(cpu.r[7], 1); cpu.write32(cpu.r[8], 0); cpu.r[2] = 0;
+    } else if (fn == "sceAtracGetRemainFrame") {
+        cpu.write32(cpu.r[5], 100); cpu.r[2] = 0;
+    } else if (fn == "sceRtcGetCurrentTick") {
+        cpu.write32(cpu.r[4], frame_count * 16667u); cpu.write32(cpu.r[4] + 4, 0); cpu.r[2] = 0;
+    } else if (fn == "sceUtilitySavedataInitStart" || fn == "sceUtilityMsgDialogInitStart") {
+        cpu.r[2] = 0;
+    } else if (fn == "sceUtilitySavedataGetStatus" || fn == "sceUtilityMsgDialogGetStatus") {
+        cpu.r[2] = 3;
     } else if (fn == "sceKernelExitGame") {
         cpu.exit_code = (int)cpu.r[4]; cpu.running = false;
     } else { cpu.r[2] = 0; }
