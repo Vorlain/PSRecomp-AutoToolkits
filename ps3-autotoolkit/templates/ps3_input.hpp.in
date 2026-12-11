@@ -1,0 +1,27 @@
+#pragma once
+#include <cstdint>
+
+namespace ps3_input {
+
+enum class Backend {
+    Auto,
+    DualSense_DualShock_HID,
+    XInput,
+    KeyboardMouse
+};
+
+struct PadState {
+    uint32_t digital_buttons = 0;
+    uint8_t lx = 128, ly = 128;
+    uint8_t rx = 128, ry = 128;
+    uint8_t l2 = 0, r2 = 0;
+    int16_t sensor_x = 512, sensor_y = 512, sensor_z = 512, sensor_g = 512;
+    bool connected = false;
+    Backend active_backend = Backend::Auto;
+};
+
+bool init();
+void shutdown();
+void poll(uint32_t port, PadState& out_state);
+
+} // namespace ps3_input

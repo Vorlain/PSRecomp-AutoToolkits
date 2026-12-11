@@ -8,8 +8,8 @@ Automated PlayStation 2 (Emotion Engine MIPS R5900 + VU0/VU1 + GS), PlayStation 
 - **`ps3-autotoolkit/` (`PS3Recomp-AutoToolkit`)** *(New in v1.1.2)*: Automated PS3 `.pkg`/`.iso`/`PS3_GAME`/`EBOOT.BIN` ingestion, Title Updates & DLC/`.rap` license sync, `SELF`/`SPRX` decryption (`scetool`), `1,573+` named PRX/NID resolver & HLE stub generator (`ps3-autotoolkit/databases/nids.json`), embedded Cell SPU ELF carver & registry, PPU `.opd` function discovery, `.psarc` asset unpacker, CMake/RecompLauncher scaffolding, and desktop GUI (`Launch_PS3_Toolkit.bat`).
 - **`ps4/` (`PS4Recomp-AutoToolkit`)** — **Coming Soon**: Planned PKG/SELF/SPRX ingestion, x86-64 module/NID resolution, and shader/runtime scaffolding.
 
-## Native PlayStation Controller Support (All PS2 & PSP Games)
-Both runtimes include built-in plug-and-play USB and Bluetooth HID support for **DualShock 3, DualShock 4, DualSense (PS5), and generic PlayStation controllers**, plus automatic XInput and Keyboard fallback across all recompiled **PS2 and PSP games**.
+## Native PlayStation Controller Support (All PS2, PSP & PS3 Games)
+All runtimes include built-in plug-and-play USB and Bluetooth HID support for **DualSense (PS5), DualShock 4, DualShock 3, and generic PlayStation controllers**, plus automatic **XInput** and **Keyboard & Mouse (KBM)** fallback across all recompiled **PS2, PSP, and PS3 games** (`ps3_input.hpp` / `ps3_input.cpp` in PS3 projects).
 
 ## Quick Start
 ```bash
@@ -49,7 +49,7 @@ python ps3-autotoolkit/ps3_autotoolkit.py `
 - **PKG / ISO / Update / DLC & `.rap` Ingestion (`01_ingest_decrypt.py`)**: Streams retail/debug `.pkg` files and `.iso` images, parses `PARAM.SFO`, auto-syncs `.rap` licenses to `keys/raps/`, applies title updates over base binaries, catalogs DLC `.edat`/`.sdat` packages, and decrypts `SELF`/`SPRX` files via user-supplied `scetool.exe`.
 - **PRX / NID Resolver & HLE Stubs (`02_prx_nid_scan.py`)**: Scans 64-bit big-endian PS3 ELFs for dynamic PRX imports against `databases/nids.json` (`1,573+` RPCS3-synced entries) and emits `src/hle_stubs.cpp`.
 - **Cell SPU Carver & Registry (`03_spu_carver.py`)**: Scans binaries for embedded `EM_SPU` ELF images (`spu_<sha>.elf`) and generates `src/spu_registry.cpp`.
-- **PPU `.opd` Discovery & Scaffolding (`04_lift_and_patch.py`, `05_scaffold_build.py`)**: Extracts Official Procedure Descriptors (`functions.json`), invokes `ppu_lifter.py`, and generates `CMakeLists.txt`, `config.toml`, `recomp_manifest.json`, and GitHub Actions CI.
+- **PPU `.opd` Discovery & Scaffolding (`04_lift_and_patch.py`, `05_scaffold_build.py`)**: Extracts Official Procedure Descriptors (`functions.json`), invokes `ppu_lifter.py`, and generates `CMakeLists.txt`, `config.toml`, `ps3_input.hpp`/`.cpp` (DualSense, DualShock 3/4, XInput & KBM), `recomp_manifest.json`, and GitHub Actions CI.
 - **PSARC Unpacker & Public Tree Sanitizer (`07_unpack_psarc.py`, `06_sanitize_tree.py`)**: Unpacks `.psarc` archives on demand (`--extract-assets`) and purges staging binaries (`--clean-public`) before pushing generated projects to GitHub.
 
 ## Automated PS2 GS Render Audit & Diagnostics

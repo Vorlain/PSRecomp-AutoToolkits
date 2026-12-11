@@ -9,4 +9,8 @@ resolution_scale = 1.0
 vsync = true
 
 [input]
-sdl_gamecontroller = true
+dualsense_hid = true
+dualshock4_hid = true
+dualshock3_hid = true
+xinput_fallback = true
+keyboard_mouse_fallback = true

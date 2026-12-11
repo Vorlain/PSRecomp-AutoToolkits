@@ -1,9 +1,12 @@
 #include <cstdio>
+#include "ps3_input.hpp"
 
 extern "C" void ps3_recomp_init_table();
 
 int main(int argc, char** argv) {
     std::printf("Starting PS3 Recompilation: {{TITLE_NAME}} [{{TITLE_ID}}]\n");
+    ps3_input::init();
     ps3_recomp_init_table();
+    ps3_input::shutdown();
     return 0;
 }

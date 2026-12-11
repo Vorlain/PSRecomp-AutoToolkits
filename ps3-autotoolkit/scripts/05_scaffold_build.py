@@ -7,14 +7,12 @@ from pathlib import Path
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 
-
 def render_template(tpl_path: Path, dest_path: Path, subs: dict):
     text = tpl_path.read_text(encoding="utf-8")
     for k, v in subs.items():
         text = text.replace(f"{{{{{k}}}}}", str(v))
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     dest_path.write_text(text, encoding="utf-8")
-
 
 def main():
     parser = argparse.ArgumentParser()
@@ -42,6 +40,8 @@ def main():
     render_template(tpl_dir / "CMakeLists.txt.in", proj / "CMakeLists.txt", subs)
     render_template(tpl_dir / "config.toml.in", proj / "config.toml", subs)
     render_template(tpl_dir / "main.cpp.in", proj / "src" / "main.cpp", subs)
+    render_template(tpl_dir / "ps3_input.hpp.in", proj / "src" / "ps3_input.hpp", subs)
+    render_template(tpl_dir / "ps3_input.cpp.in", proj / "src" / "ps3_input.cpp", subs)
     render_template(tpl_dir / "recomp_manifest.json.in", proj / "recomp_manifest.json", subs)
     render_template(
         tpl_dir / ".github" / "workflows" / "build-windows.yml.in",
@@ -50,13 +50,12 @@ def main():
     )
 
     shutil.copy2(tpl_dir / "gitignore.in", proj / ".gitignore")
-    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, RecompLauncher manifest, and GitHub CI.")
+    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, PS3 Input Runtime (DualSense/DualShock/XInput/KBM), RecompLauncher manifest, and GitHub CI.")
 
     if args.build:
         build_dir = proj / "build"
         subprocess.run(["cmake", "-S", str(proj), "-B", str(build_dir), "-G", "Ninja"], check=False)
         subprocess.run(["cmake", "--build", str(build_dir), "--config", "Release"], check=False)
-
 
 if __name__ == "__main__":
     main()
