@@ -1,0 +1,3 @@
+[submodule "ps3-autotoolkit/runtime"]
+	path = ps3-autotoolkit/runtime
+	url = https://github.com/sp00nznet/ps3recomp.git
