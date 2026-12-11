@@ -1,7 +1,6 @@
 #include "psp_runtime.h"
+#include "recompiled_game.h"
 #include <cstring>
-
-void register_recompiled_game(PspRuntime& rt);
 
 int main(int argc, char** argv) {
     PspRuntime rt;
@@ -14,6 +13,6 @@ int main(int argc, char** argv) {
         }
     }
     rt.host.init_window("PSPRecomp Runtime", !headless);
-    register_recompiled_game(rt);
-    return 0;
+    psp_register_game_symbols(rt);
+    return rt.run(PSP_GAME_ENTRY, PSP_GAME_GP);
 }
