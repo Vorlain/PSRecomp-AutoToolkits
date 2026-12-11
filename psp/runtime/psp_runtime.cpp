@@ -152,6 +152,8 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
         cpu.r[2] = (uint32_t)audio.output_samples(host, (int)cpu.r[4], (int)cpu.r[5], (int)cpu.r[6], pcm);
     } else if (fn == "__sceSasInit") {
         audio.sas_init(cpu.r[5]); cpu.r[2] = 0;
+    } else if (fn == "__sceSasSetVoice") {
+        audio.sas_set_voice_vag((int)cpu.r[5], cpu.r[6], cpu.r[7]); cpu.r[2] = 0;
     } else if (fn == "__sceSasSetVoicePCM") {
         audio.sas_set_voice_pcm((int)cpu.r[5], cpu.r[6], cpu.r[7]); cpu.r[2] = 0;
     } else if (fn == "__sceSasSetKeyOn") {

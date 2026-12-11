@@ -54,7 +54,8 @@ public:
     float world_mtx[16]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     float view_mtx[16]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     float proj_mtx[16]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
-    uint32_t world_idx = 0, view_idx = 0, proj_idx = 0;
+    float bone_mtx[8][16]{};
+    uint32_t world_idx = 0, view_idx = 0, proj_idx = 0, bone_idx = 0;
 
     std::vector<uint16_t> zbuffer;
     PspGeAuditStats audit{};

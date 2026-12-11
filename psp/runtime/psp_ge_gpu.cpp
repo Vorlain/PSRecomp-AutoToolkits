@@ -186,10 +186,19 @@ PspGeGpu::Vertex PspGeGpu::decode_vertex(const PspRuntime& rt, uint32_t addr, ui
     uint32_t cc = (vtype >> 2) & 7u;
     uint32_t nc = (vtype >> 5) & 3u;
     uint32_t pc = (vtype >> 7) & 3u;
+    uint32_t wc = (vtype >> 9) & 3u;
+    uint32_t w_count = ((vtype >> 14) & 7u) + 1u;
     bool thru = ((vtype >> 23) & 1u) != 0;
 
     uint32_t cur = 0;
     auto align_to = [&](uint32_t a) { if (a > 1) cur = (cur + a - 1) & ~(a - 1); };
+
+    float weights[8]{1.0f, 0, 0, 0, 0, 0, 0, 0};
+    if (wc > 0) {
+        if (wc == 1) { for (uint32_t i = 0; i < w_count; ++i) weights[i] = p[cur++] / 128.0f; }
+        else if (wc == 2) { align_to(2); for (uint32_t i = 0; i < w_count; ++i) { int16_t w16 = 0; std::memcpy(&w16, p + cur, 2); weights[i] = w16 / 32768.0f; cur += 2; } }
+        else if (wc == 3) { align_to(4); for (uint32_t i = 0; i < w_count; ++i) { std::memcpy(&weights[i], p + cur, 4); cur += 4; } }
+    }
 
     if (tc == 1) { out.u = p[cur] / 128.0f; out.v = p[cur + 1] / 128.0f; cur += 2; }
     else if (tc == 2) { align_to(2); int16_t u16, v16; std::memcpy(&u16, p + cur, 2); std::memcpy(&v16, p + cur + 2, 2); out.u = u16 / 32768.0f; out.v = v16 / 32768.0f; cur += 4; }
@@ -230,8 +239,17 @@ PspGeGpu::Vertex PspGeGpu::decode_vertex(const PspRuntime& rt, uint32_t addr, ui
             oz = m[2]*x + m[6]*y + m[10]*z + m[14]*w;
             ow = m[3]*x + m[7]*y + m[11]*z + m[15]*w;
         };
+        float sx = vx, sy = vy, sz = vz;
+        if (wc > 0) {
+            sx = sy = sz = 0.0f;
+            for (uint32_t b = 0; b < w_count && b < 8; ++b) {
+                float bx, by, bz, bw;
+                mul4(bone_mtx[b], vx, vy, vz, 1.0f, bx, by, bz, bw);
+                sx += bx * weights[b]; sy += by * weights[b]; sz += bz * weights[b];
+            }
+        }
         float wx, wy, wz, ww, ex, ey, ez, ew, cx, cy, cz, cw;
-        mul4(world_mtx, vx, vy, vz, 1.0f, wx, wy, wz, ww);
+        mul4(world_mtx, sx, sy, sz, 1.0f, wx, wy, wz, ww);
         mul4(view_mtx, wx, wy, wz, ww, ex, ey, ez, ew);
         mul4(proj_mtx, ex, ey, ez, ew, cx, cy, cz, cw);
         float inv_w = (std::fabs(cw) > 1e-6f) ? (1.0f / cw) : 1.0f;
@@ -366,6 +384,10 @@ void PspGeGpu::execute_list(PspRuntime& rt, uint32_t list_addr, uint32_t stall_a
             case 0x1E: tex_enable = (arg & 1) != 0; break;
             case 0x21: alpha_blend_enable = (arg & 1) != 0; break;
             case 0x22: depth_test_enable = (arg & 1) != 0; break;
+            case 0x2A: bone_idx = arg & 0x7F; break; // BONE_N
+            case 0x2B: { uint32_t b = bone_idx >> 4, idx = bone_idx & 0xF; if (b < 8 && idx < 16) { uint32_t bits = arg << 8; std::memcpy(&bone_mtx[b][idx], &bits, 4); } bone_idx++; break; }
+            case 0x2A: bone_idx = arg & 0x7F; break; // BONE_N
+            case 0x2B: { uint32_t b = bone_idx >> 4, idx = bone_idx & 0xF; if (b < 8 && idx < 16) { uint32_t bits = arg << 8; std::memcpy(&bone_mtx[b][idx], &bits, 4); } bone_idx++; break; }
             case 0x3A: world_idx = arg & 0xF; break;
             case 0x3B: if (world_idx < 16) { uint32_t bits = arg << 8; std::memcpy(&world_mtx[world_idx++], &bits, 4); } break;
             case 0x3C: view_idx = arg & 0xF; break;

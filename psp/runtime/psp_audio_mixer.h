@@ -16,8 +16,10 @@ struct PspAudioChannel {
 struct PspSasVoice {
     bool playing = false;
     bool paused = false;
+    bool is_vag = false;
     uint32_t pcm_addr = 0;
     uint32_t pcm_size = 0;
+    double vag_s1 = 0.0, vag_s2 = 0.0;
     uint32_t cursor = 0;
     uint32_t pitch = 0x1000;
     int vol_l = 0x1000;
@@ -43,6 +45,7 @@ public:
     // sceSasCore voice synthesis
     void sas_init(uint32_t grain_samples);
     void sas_set_voice_pcm(int voice, uint32_t addr, uint32_t size);
+    void sas_set_voice_vag(int voice, uint32_t addr, uint32_t size);
     void sas_set_key_on(uint32_t mask);
     void sas_set_key_off(uint32_t mask);
     void sas_set_pitch(int voice, uint32_t pitch);
