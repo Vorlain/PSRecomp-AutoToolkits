@@ -386,8 +386,6 @@ void PspGeGpu::execute_list(PspRuntime& rt, uint32_t list_addr, uint32_t stall_a
             case 0x22: depth_test_enable = (arg & 1) != 0; break;
             case 0x2A: bone_idx = arg & 0x7F; break; // BONE_N
             case 0x2B: { uint32_t b = bone_idx >> 4, idx = bone_idx & 0xF; if (b < 8 && idx < 16) { uint32_t bits = arg << 8; std::memcpy(&bone_mtx[b][idx], &bits, 4); } bone_idx++; break; }
-            case 0x2A: bone_idx = arg & 0x7F; break; // BONE_N
-            case 0x2B: { uint32_t b = bone_idx >> 4, idx = bone_idx & 0xF; if (b < 8 && idx < 16) { uint32_t bits = arg << 8; std::memcpy(&bone_mtx[b][idx], &bits, 4); } bone_idx++; break; }
             case 0x3A: world_idx = arg & 0xF; break;
             case 0x3B: if (world_idx < 16) { uint32_t bits = arg << 8; std::memcpy(&world_mtx[world_idx++], &bits, 4); } break;
             case 0x3C: view_idx = arg & 0xF; break;
