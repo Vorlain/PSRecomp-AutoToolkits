@@ -4,9 +4,9 @@ Automated PlayStation 2 (Emotion Engine MIPS R5900 + VU0/VU1 + GS), PlayStation 
 
 ## Included Toolkits
 - **`ps2/` (`PS2Recomp-AutoToolkit`)**: Automated PS2 ELF/ISO static recompiler, Emotion Engine & VU0/VU1 lifter, GS OpenGL hardware renderer, IOP filesystem/memory card/WinSock2 networking runtime, and CMake build system.
-- **`psp/` (`PSPRecomp-AutoToolkit`)**: Automated PSP `.cso`/`.iso`/`.elf` one-command static recompiler, `46,025+` named Sony NID resolver (`psp/data/nid_db.json`), Allegrex MIPS32/FPU/VFPU lifter, and Win32 VRAM/audio runtime.
+- **psp/ (PSPRecomp-AutoToolkit)**: Automated PSP .cso / .iso / .elf one-command static recompiler, 46,025+ named Sony NID resolver (psp/data/nid_db.json), full Allegrex MIPS32/FPU/VFPU vector & matrix lifter (add, mul, dot, tfm4, htfm4, mmul, sin/cos/sqrt, lv.q/sv.q), 3D/2D GE/GU hardware graphics backend (16x8 texture unswizzling, DXT1/3/5 decompression, CLUT palettes, 8-bone skinning & --ge-audit), 8-channel + VAG ADPCM sceSasCore + Windows Media Foundation MP3/AAC/ATRAC3+ BGM audio mixer, real sceUtilitySavedata disk persistence, and Desktop GUI (psp/Launch_PSP_Toolkit.bat).
 - **`ps3-autotoolkit/` (`PS3Recomp-AutoToolkit`)** *(New in v1.1.2)*: Automated PS3 `.pkg`/`.iso`/`PS3_GAME`/`EBOOT.BIN` ingestion, Title Updates & DLC/`.rap` license sync, `SELF`/`SPRX` decryption (`scetool`), `1,573+` named PRX/NID resolver & HLE stub generator (`ps3-autotoolkit/databases/nids.json`), embedded Cell SPU ELF carver & registry, PPU `.opd` function discovery, `.psarc` asset unpacker, CMake/RecompLauncher scaffolding, and desktop GUI (`Launch_PS3_Toolkit.bat`).
-- **`ps4/` (`PS4Recomp-AutoToolkit`)** — **Coming Soon**: Planned PKG/SELF/SPRX ingestion, x86-64 module/NID resolution, and shader/runtime scaffolding.
+- **`ps4/` (`PS4Recomp-AutoToolkit`)** â€” **Coming Soon**: Planned PKG/SELF/SPRX ingestion, x86-64 module/NID resolution, and shader/runtime scaffolding.
 
 ## Native PlayStation Controller Support (All PS2, PSP & PS3 Games)
 All runtimes include built-in plug-and-play USB and Bluetooth HID support for **DualSense (PS5), DualShock 4, DualShock 3, and generic PlayStation controllers**, plus automatic **XInput** and **Keyboard & Mouse (KBM)** fallback across all recompiled **PS2, PSP, and PS3 games** (`ps3_input.hpp` / `ps3_input.cpp` in PS3 projects).
