@@ -3,6 +3,7 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +47,8 @@ def main():
     render_template(tpl_dir / "ps3_audio.cpp.in", proj / "src" / "ps3_audio.cpp", subs)
     render_template(tpl_dir / "ps3_render_audit.hpp.in", proj / "src" / "ps3_render_audit.hpp", subs)
     render_template(tpl_dir / "auto_rsx_audit.ps1.in", proj / "tools" / "auto_rsx_audit.ps1", subs)
+    render_template(tpl_dir / "auto_fault_logger.ps1.in", proj / "tools" / "auto_fault_logger.ps1", subs)
+    render_template(tpl_dir / "recomp_fault_dashboard.py.in", proj / "tools" / "recomp_fault_dashboard.py", subs)
     render_template(tpl_dir / "recomp_manifest.json.in", proj / "recomp_manifest.json", subs)
     render_template(
         tpl_dir / ".github" / "workflows" / "build-windows.yml.in",
@@ -54,12 +57,15 @@ def main():
     )
 
     shutil.copy2(tpl_dir / "gitignore.in", proj / ".gitignore")
-    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, Input (DualSense/DualShock/XInput/KBM), Audio (48kHz LPCM), RSX Render Audit, RecompLauncher manifest, and GitHub CI.")
+    print("[OK] Scaffolded CMakeLists.txt, Input, Audio, RSX Render Audit, Auto Fault Logger, RecompLauncher manifest & GitHub CI.")
 
     if args.build:
         build_dir = proj / "build"
         subprocess.run(["cmake", "-S", str(proj), "-B", str(build_dir), "-G", "Ninja"], check=False)
         subprocess.run(["cmake", "--build", str(build_dir), "--config", "Release"], check=False)
+
+    # Generate color-coded HTML fault dashboard & run 6-second live boot probe if built
+    subprocess.run([sys.executable, str(proj / "tools" / "recomp_fault_dashboard.py"), "--project", str(proj)], check=False)
 
 if __name__ == "__main__":
     main()
