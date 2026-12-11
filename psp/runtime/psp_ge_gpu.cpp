@@ -63,6 +63,68 @@ void PspGeGpu::put_pixel(PspRuntime& rt, int x, int y, uint16_t z, uint32_t rgba
     }
 }
 
+static inline uint32_t unswizzle_psp_offset(uint32_t byte_x, uint32_t y, uint32_t stride_bytes) {
+    uint32_t block_x = byte_x >> 4;
+    uint32_t block_y = y >> 3;
+    uint32_t blocks_per_row = (stride_bytes + 15u) >> 4;
+    uint32_t block_index = block_y * blocks_per_row + block_x;
+    return (block_index << 7) + ((y & 7u) << 4) + (byte_x & 15u);
+}
+
+static inline void unpack_rgb565(uint16_t c, uint32_t& r, uint32_t& g, uint32_t& b) {
+    r = (((c >> 11) & 0x1Fu) * 255u) / 31u;
+    g = (((c >> 5) & 0x3Fu) * 255u) / 63u;
+    b = ((c & 0x1Fu) * 255u) / 31u;
+}
+
+static uint32_t decode_dxt_texel(const uint8_t* block, int local_x, int local_y, uint32_t tpsm) {
+    const uint8_t* color_blk = (tpsm == 6) ? block : (block + 8);
+    uint16_t c0 = 0, c1 = 0;
+    uint32_t bits = 0;
+    std::memcpy(&c0, color_blk + 0, 2);
+    std::memcpy(&c1, color_blk + 2, 2);
+    std::memcpy(&bits, color_blk + 4, 4);
+
+    uint32_t r0, g0, b0, r1, g1, b1;
+    unpack_rgb565(c0, r0, g0, b0);
+    unpack_rgb565(c1, r1, g1, b1);
+
+    uint32_t code = (bits >> (2 * (local_y * 4 + local_x))) & 3u;
+    uint32_t r = 0, g = 0, b = 0, a = 255;
+
+    if (tpsm == 6 && c0 <= c1) {
+        if (code == 0) { r = r0; g = g0; b = b0; }
+        else if (code == 1) { r = r1; g = g1; b = b1; }
+        else if (code == 2) { r = (r0 + r1) / 2; g = (g0 + g1) / 2; b = (b0 + b1) / 2; }
+        else { r = 0; g = 0; b = 0; a = 0; }
+    } else {
+        if (code == 0) { r = r0; g = g0; b = b0; }
+        else if (code == 1) { r = r1; g = g1; b = b1; }
+        else if (code == 2) { r = (2 * r0 + r1) / 3; g = (2 * g0 + g1) / 3; b = (2 * b0 + b1) / 3; }
+        else { r = (r0 + 2 * r1) / 3; g = (g0 + 2 * g1) / 3; b = (b0 + 2 * b1) / 3; }
+    }
+
+    int texel_idx = local_y * 4 + local_x;
+    if (tpsm == 7) { // DXT3 explicit 4-bit alpha
+        uint16_t a_row = 0;
+        std::memcpy(&a_row, block + local_y * 2, 2);
+        a = ((a_row >> (local_x * 4)) & 0xFu) * 17u;
+    } else if (tpsm == 8) { // DXT5 interpolated 8-bit alpha
+        uint8_t a0 = block[0], a1 = block[1];
+        uint64_t abits = 0;
+        for (int i = 0; i < 6; ++i) abits |= (uint64_t)block[2 + i] << (8 * i);
+        uint32_t acode = (uint32_t)((abits >> (3 * texel_idx)) & 7u);
+        if (acode == 0) a = a0;
+        else if (acode == 1) a = a1;
+        else if (a0 > a1) a = ((8 - acode) * a0 + (acode - 1) * a1) / 7u;
+        else if (acode == 6) a = 0;
+        else if (acode == 7) a = 255;
+        else a = ((6 - acode) * a0 + (acode - 1) * a1) / 5u;
+    }
+
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
+
 uint32_t PspGeGpu::sample_texture(const PspRuntime& rt, float u, float v) const {
     if (!tex_enable || tbp[0] == 0) return 0xFFFFFFFFu;
     int w = 1 << (twidth[0] & 0xF);
@@ -72,11 +134,29 @@ uint32_t PspGeGpu::sample_texture(const PspRuntime& rt, float u, float v) const 
     int tx = ((int)(u * w)) & (w - 1);
     int ty = ((int)(v * h)) & (h - 1);
     int stride = (int)tbw[0] > 0 ? (int)tbw[0] : w;
-    uint32_t bpp_bits = (tpsm == 4) ? 4 : (tpsm == 5 ? 8 : (tpsm == 3 ? 32 : 16));
-    uint32_t byte_off = ((uint32_t)(ty * stride + tx) * bpp_bits) / 8u;
 
     const uint8_t* base = rt.translate_ptr(tbp[0]);
     if (!base) return 0xFFFFFFFFu;
+
+    // DXT1 (6), DXT3 (7), DXT5 (8) 4x4 block decompression
+    if (tpsm >= 6 && tpsm <= 8) {
+        uint32_t block_bytes = (tpsm == 6) ? 8u : 16u;
+        uint32_t bx = (uint32_t)tx >> 2;
+        uint32_t by = (uint32_t)ty >> 2;
+        uint32_t blocks_w = (uint32_t)(stride + 3) >> 2;
+        uint32_t byte_off = (by * blocks_w + bx) * block_bytes;
+        if (tex_swizzle) {
+            byte_off = unswizzle_psp_offset(bx * block_bytes, by, blocks_w * block_bytes);
+        }
+        return decode_dxt_texel(base + byte_off, tx & 3, ty & 3, tpsm);
+    }
+
+    uint32_t bpp_bits = (tpsm == 4) ? 4 : (tpsm == 5 ? 8 : (tpsm == 3 ? 32 : 16));
+    uint32_t stride_bytes = ((uint32_t)stride * bpp_bits) / 8u;
+    uint32_t byte_x = ((uint32_t)tx * bpp_bits) / 8u;
+    uint32_t byte_off = tex_swizzle
+        ? unswizzle_psp_offset(byte_x, (uint32_t)ty, stride_bytes)
+        : ((uint32_t)ty * stride_bytes + byte_x);
 
     if (tpsm == 3) {
         uint32_t col = 0xFFFFFFFFu;
