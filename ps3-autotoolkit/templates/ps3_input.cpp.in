@@ -1,26 +1,229 @@
 #include "ps3_input.hpp"
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <hidsdi.h>
+#include <setupapi.h>
 #include <xinput.h>
 #pragma comment(lib, "xinput.lib")
+#pragma comment(lib, "hid.lib")
+#pragma comment(lib, "setupapi.lib")
 #endif
 
 namespace ps3_input {
 
 static bool g_initialized = false;
 
+#ifdef _WIN32
+struct HidPadDevice {
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    USHORT vid = 0;
+    USHORT pid = 0;
+    USHORT report_len = 0;
+    bool is_dualsense = false;
+    bool is_ds4 = false;
+    bool is_ds3 = false;
+};
+
+static std::vector<HidPadDevice> g_hid_devices;
+
+static void enumerate_sony_hid_devices() {
+    for (auto& d : g_hid_devices) {
+        if (d.handle != INVALID_HANDLE_VALUE) CloseHandle(d.handle);
+    }
+    g_hid_devices.clear();
+
+    GUID hid_guid{};
+    HidD_GetHidGuid(&hid_guid);
+    HDEVINFO dev_info = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (dev_info == INVALID_HANDLE_VALUE) return;
+
+    SP_DEVICE_INTERFACE_DATA if_data{};
+    if_data.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
+
+    for (DWORD idx = 0; SetupDiEnumDeviceInterfaces(dev_info, nullptr, &hid_guid, idx, &if_data); ++idx) {
+        DWORD req_size = 0;
+        SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, nullptr, 0, &req_size, nullptr);
+        if (req_size == 0) continue;
+
+        std::vector<uint8_t> buf(req_size);
+        auto* detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(buf.data());
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+
+        if (!SetupDiGetDeviceInterfaceDetailW(dev_info, &if_data, detail, req_size, nullptr, nullptr)) continue;
+
+        HANDLE h = CreateFileW(
+            detail->DevicePath,
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            nullptr
+        );
+        if (h == INVALID_HANDLE_VALUE) continue;
+
+        HIDD_ATTRIBUTES attrs{};
+        attrs.Size = sizeof(HIDD_ATTRIBUTES);
+        if (HidD_GetAttributes(h, &attrs) && attrs.VendorID == 0x054C) {
+            PHIDP_PREPARSED_DATA preparsed = nullptr;
+            HIDP_CAPS caps{};
+            if (HidD_GetPreparsedData(h, &preparsed)) {
+                HidP_GetCaps(preparsed, &caps);
+                HidD_FreePreparsedData(preparsed);
+            }
+            HidPadDevice dev{};
+            dev.handle = h;
+            dev.vid = attrs.VendorID;
+            dev.pid = attrs.ProductID;
+            dev.report_len = caps.InputReportByteLength;
+            dev.is_dualsense = (attrs.ProductID == 0x0CE6 || attrs.ProductID == 0x0DF2);
+            dev.is_ds4 = (attrs.ProductID == 0x05C4 || attrs.ProductID == 0x09CC || attrs.ProductID == 0x0BA0);
+            dev.is_ds3 = (attrs.ProductID == 0x0268);
+            if (dev.is_dualsense || dev.is_ds4 || dev.is_ds3) {
+                std::printf("[INPUT] Detected Sony HID Controller (VID:0x%04X PID:0x%04X)\n", dev.vid, dev.pid);
+                g_hid_devices.push_back(dev);
+                continue;
+            }
+        }
+        CloseHandle(h);
+    }
+    SetupDiDestroyDeviceInfoList(dev_info);
+}
+
+static void decode_sony_hid_report(const HidPadDevice& dev, const uint8_t* r, size_t len, PadState& state) {
+    if (len < 10) return;
+
+    if (dev.is_dualsense) {
+        size_t off = (r[0] == 0x31 && len >= 12) ? 1 : 0;
+        state.lx = r[off + 1];
+        state.ly = r[off + 2];
+        state.rx = r[off + 3];
+        state.ry = r[off + 4];
+        state.l2 = r[off + 5];
+        state.r2 = r[off + 6];
+
+        uint8_t b0 = r[off + 8];
+        uint8_t b1 = r[off + 9];
+        uint8_t dpad = b0 & 0x0F;
+        if (dpad == 0 || dpad == 1 || dpad == 7) state.digital_buttons |= (1u << 4);
+        if (dpad == 3 || dpad == 4 || dpad == 5) state.digital_buttons |= (1u << 6);
+        if (dpad == 5 || dpad == 6 || dpad == 7) state.digital_buttons |= (1u << 7);
+        if (dpad == 1 || dpad == 2 || dpad == 3) state.digital_buttons |= (1u << 5);
+
+        if (b0 & 0x10) state.digital_buttons |= (1u << 15);
+        if (b0 & 0x20) state.digital_buttons |= (1u << 14);
+        if (b0 & 0x40) state.digital_buttons |= (1u << 13);
+        if (b0 & 0x80) state.digital_buttons |= (1u << 12);
+
+        if (b1 & 0x01) state.digital_buttons |= (1u << 10);
+        if (b1 & 0x02) state.digital_buttons |= (1u << 11);
+        if (b1 & 0x04) state.digital_buttons |= (1u << 8);
+        if (b1 & 0x08) state.digital_buttons |= (1u << 9);
+        if (b1 & 0x10) state.digital_buttons |= (1u << 0);
+        if (b1 & 0x20) state.digital_buttons |= (1u << 3);
+        if (b1 & 0x40) state.digital_buttons |= (1u << 1);
+        if (b1 & 0x80) state.digital_buttons |= (1u << 2);
+    }
+    else if (dev.is_ds4) {
+        size_t off = (r[0] == 0x11 && len >= 12) ? 2 : 0;
+        state.lx = r[off + 1];
+        state.ly = r[off + 2];
+        state.rx = r[off + 3];
+        state.ry = r[off + 4];
+        uint8_t b0 = r[off + 5];
+        uint8_t b1 = r[off + 6];
+        state.l2 = r[off + 8];
+        state.r2 = r[off + 9];
+
+        uint8_t dpad = b0 & 0x0F;
+        if (dpad == 0 || dpad == 1 || dpad == 7) state.digital_buttons |= (1u << 4);
+        if (dpad == 3 || dpad == 4 || dpad == 5) state.digital_buttons |= (1u << 6);
+        if (dpad == 5 || dpad == 6 || dpad == 7) state.digital_buttons |= (1u << 7);
+        if (dpad == 1 || dpad == 2 || dpad == 3) state.digital_buttons |= (1u << 5);
+
+        if (b0 & 0x10) state.digital_buttons |= (1u << 15);
+        if (b0 & 0x20) state.digital_buttons |= (1u << 14);
+        if (b0 & 0x40) state.digital_buttons |= (1u << 13);
+        if (b0 & 0x80) state.digital_buttons |= (1u << 12);
+
+        if (b1 & 0x01) state.digital_buttons |= (1u << 10);
+        if (b1 & 0x02) state.digital_buttons |= (1u << 11);
+        if (b1 & 0x04) state.digital_buttons |= (1u << 8);
+        if (b1 & 0x08) state.digital_buttons |= (1u << 9);
+        if (b1 & 0x10) state.digital_buttons |= (1u << 0);
+        if (b1 & 0x20) state.digital_buttons |= (1u << 3);
+        if (b1 & 0x40) state.digital_buttons |= (1u << 1);
+        if (b1 & 0x80) state.digital_buttons |= (1u << 2);
+    }
+    else if (dev.is_ds3 && len >= 20) {
+        uint8_t d0 = r[2];
+        uint8_t d1 = r[3];
+        if (d0 & 0x01) state.digital_buttons |= (1u << 0);
+        if (d0 & 0x02) state.digital_buttons |= (1u << 1);
+        if (d0 & 0x04) state.digital_buttons |= (1u << 2);
+        if (d0 & 0x08) state.digital_buttons |= (1u << 3);
+        if (d0 & 0x10) state.digital_buttons |= (1u << 4);
+        if (d0 & 0x20) state.digital_buttons |= (1u << 5);
+        if (d0 & 0x40) state.digital_buttons |= (1u << 6);
+        if (d0 & 0x80) state.digital_buttons |= (1u << 7);
+
+        if (d1 & 0x01) state.digital_buttons |= (1u << 8);
+        if (d1 & 0x02) state.digital_buttons |= (1u << 9);
+        if (d1 & 0x04) state.digital_buttons |= (1u << 10);
+        if (d1 & 0x08) state.digital_buttons |= (1u << 11);
+        if (d1 & 0x10) state.digital_buttons |= (1u << 12);
+        if (d1 & 0x20) state.digital_buttons |= (1u << 13);
+        if (d1 & 0x40) state.digital_buttons |= (1u << 14);
+        if (d1 & 0x80) state.digital_buttons |= (1u << 15);
+
+        state.lx = r[6];
+        state.ly = r[7];
+        state.rx = r[8];
+        state.ry = r[9];
+        state.l2 = r[18];
+        state.r2 = r[19];
+    }
+
+    state.connected = true;
+    state.active_backend = Backend::DualSense_DualShock_HID;
+}
+
+static bool poll_sony_hid(uint32_t port, PadState& out_state) {
+    if (port >= g_hid_devices.size()) return false;
+    auto& dev = g_hid_devices[port];
+    if (dev.handle == INVALID_HANDLE_VALUE || dev.report_len == 0) return false;
+
+    std::vector<uint8_t> report(dev.report_len, 0);
+    if (HidD_GetInputReport(dev.handle, report.data(), static_cast<ULONG>(report.size()))) {
+        decode_sony_hid_report(dev, report.data(), report.size(), out_state);
+        return true;
+    }
+    return false;
+}
+#endif
+
 bool init() {
     if (g_initialized) return true;
     g_initialized = true;
+#ifdef _WIN32
+    enumerate_sony_hid_devices();
+#endif
     std::printf("[INPUT] PS3 Input Runtime initialized (DualSense / DualShock 3 & 4 HID + XInput + KBM fallback)\n");
     return true;
 }
 
 void shutdown() {
+#ifdef _WIN32
+    for (auto& d : g_hid_devices) {
+        if (d.handle != INVALID_HANDLE_VALUE) CloseHandle(d.handle);
+    }
+    g_hid_devices.clear();
+#endif
     g_initialized = false;
 }
 
@@ -29,27 +232,23 @@ static void poll_keyboard_mouse(PadState& state) {
     uint32_t btns = 0;
     auto down = [](int vk) -> bool { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
 
-    // Face buttons (PS3 cellPad mapping)
-    if (down('K') || down(VK_RETURN)) btns |= (1u << 14); // Cross
-    if (down('L') || down(VK_ESCAPE)) btns |= (1u << 13); // Circle
-    if (down('J'))                    btns |= (1u << 15); // Square
-    if (down('I'))                    btns |= (1u << 12); // Triangle
+    if (down('K') || down(VK_RETURN)) btns |= (1u << 14);
+    if (down('L') || down(VK_ESCAPE)) btns |= (1u << 13);
+    if (down('J'))                    btns |= (1u << 15);
+    if (down('I'))                    btns |= (1u << 12);
 
-    // D-Pad
     if (down(VK_UP))    btns |= (1u << 4);
     if (down(VK_DOWN))  btns |= (1u << 6);
     if (down(VK_LEFT))  btns |= (1u << 7);
     if (down(VK_RIGHT)) btns |= (1u << 5);
 
-    // Shoulders / Triggers & Start/Select
-    if (down('Q'))        btns |= (1u << 10); // L1
-    if (down('E'))        btns |= (1u << 11); // R1
-    if (down('1'))        { btns |= (1u << 8); state.l2 = 255; } // L2
-    if (down('3') || down(VK_LBUTTON)) { btns |= (1u << 9); state.r2 = 255; } // R2
-    if (down(VK_SPACE))   btns |= (1u << 3);  // Start
-    if (down(VK_TAB))     btns |= (1u << 0);  // Select
+    if (down('Q'))        btns |= (1u << 10);
+    if (down('E'))        btns |= (1u << 11);
+    if (down('1'))        { btns |= (1u << 8); state.l2 = 255; }
+    if (down('3') || down(VK_LBUTTON)) { btns |= (1u << 9); state.r2 = 255; }
+    if (down(VK_SPACE))   btns |= (1u << 3);
+    if (down(VK_TAB))     btns |= (1u << 0);
 
-    // Left Stick (WASD)
     int lx = 128, ly = 128;
     if (down('A')) lx -= 127;
     if (down('D')) lx += 127;
@@ -73,15 +272,16 @@ void poll(uint32_t port, PadState& out_state) {
     out_state.sensor_x = out_state.sensor_y = out_state.sensor_z = out_state.sensor_g = 512;
 
 #ifdef _WIN32
-    // Check XInput controllers (ports 0..3)
+    if (poll_sony_hid(port, out_state)) return;
+
     if (port < 4) {
         XINPUT_STATE xi{};
         if (XInputGetState(port, &xi) == ERROR_SUCCESS) {
             const auto& gp = xi.Gamepad;
-            if (gp.wButtons & XINPUT_GAMEPAD_A)              out_state.digital_buttons |= (1u << 14); // Cross
-            if (gp.wButtons & XINPUT_GAMEPAD_B)              out_state.digital_buttons |= (1u << 13); // Circle
-            if (gp.wButtons & XINPUT_GAMEPAD_X)              out_state.digital_buttons |= (1u << 15); // Square
-            if (gp.wButtons & XINPUT_GAMEPAD_Y)              out_state.digital_buttons |= (1u << 12); // Triangle
+            if (gp.wButtons & XINPUT_GAMEPAD_A)              out_state.digital_buttons |= (1u << 14);
+            if (gp.wButtons & XINPUT_GAMEPAD_B)              out_state.digital_buttons |= (1u << 13);
+            if (gp.wButtons & XINPUT_GAMEPAD_X)              out_state.digital_buttons |= (1u << 15);
+            if (gp.wButtons & XINPUT_GAMEPAD_Y)              out_state.digital_buttons |= (1u << 12);
             if (gp.wButtons & XINPUT_GAMEPAD_DPAD_UP)        out_state.digital_buttons |= (1u << 4);
             if (gp.wButtons & XINPUT_GAMEPAD_DPAD_DOWN)      out_state.digital_buttons |= (1u << 6);
             if (gp.wButtons & XINPUT_GAMEPAD_DPAD_LEFT)      out_state.digital_buttons |= (1u << 7);
@@ -107,7 +307,6 @@ void poll(uint32_t port, PadState& out_state) {
     }
 #endif
 
-    // Port 0 falls back seamlessly to Keyboard & Mouse when no gamepad is active
     if (port == 0) {
         poll_keyboard_mouse(out_state);
     }
