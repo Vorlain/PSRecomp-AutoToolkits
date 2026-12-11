@@ -1,0 +1,27 @@
+param(
+    [Parameter(Mandatory=$true)][string]$ExePath,
+    [int]$TimeoutSec = 50
+)
+
+if (-not (Test-Path $ExePath)) {
+    Write-Error "Executable not found: $ExePath"
+    exit 1
+}
+
+$workDir = Split-Path -Parent (Resolve-Path $ExePath)
+$reportFile = Join-Path $workDir "rsx_render_audit.txt"
+if (Test-Path $reportFile) { Remove-Item $reportFile -Force }
+
+Write-Host "[RSX-AUDIT] Launching $ExePath for ${TimeoutSec}s diagnostic capture..."
+$proc = Start-Process -FilePath $ExePath -ArgumentList "--rsx-audit" -WorkingDirectory $workDir -PassThru
+if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+    Write-Host "[RSX-AUDIT] Timeout reached (${TimeoutSec}s). Stopping process..."
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+}
+
+if (Test-Path $reportFile) {
+    Write-Host "`n--- RSX AUDIT SUMMARY ---"
+    Get-Content $reportFile
+} else {
+    Write-Warning "No rsx_render_audit.txt generated. Ensure --rsx-audit flag is enabled in main.cpp."
+}

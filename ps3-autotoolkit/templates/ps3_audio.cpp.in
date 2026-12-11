@@ -1,0 +1,101 @@
+#include "ps3_audio.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#endif
+
+namespace ps3_audio {
+
+static AudioPortConfig g_cfg{};
+static std::atomic<bool> g_running{false};
+static std::atomic<uint64_t> g_blocks_submitted{0};
+
+#ifdef _WIN32
+static HWAVEOUT g_wave_out = nullptr;
+static constexpr uint32_t RING_BUFFERS = 8;
+static constexpr uint32_t BLOCK_FRAMES = 256;
+static WAVEHDR g_headers[RING_BUFFERS]{};
+static std::vector<int16_t> g_pcm_buffers[RING_BUFFERS];
+static uint32_t g_next_buf = 0;
+#endif
+
+bool init(const AudioPortConfig& cfg) {
+    if (g_running.load()) return true;
+    g_cfg = cfg;
+#ifdef _WIN32
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = 2;
+    wfx.nSamplesPerSec = 48000;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = (wfx.nChannels * wfx.wBitsPerSample) / 8;
+    wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+
+    if (waveOutOpen(&g_wave_out, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+        for (uint32_t i = 0; i < RING_BUFFERS; ++i) {
+            g_pcm_buffers[i].assign(BLOCK_FRAMES * 2, 0);
+            std::memset(&g_headers[i], 0, sizeof(WAVEHDR));
+            g_headers[i].lpData = reinterpret_cast<LPSTR>(g_pcm_buffers[i].data());
+            g_headers[i].dwBufferLength = static_cast<DWORD>(g_pcm_buffers[i].size() * sizeof(int16_t));
+            waveOutPrepareHeader(g_wave_out, &g_headers[i], sizeof(WAVEHDR));
+        }
+    }
+#endif
+    g_running.store(true);
+    std::printf("[AUDIO] PS3 cellAudio Runtime initialized (48kHz Stereo LPCM downmix, %u blocks)\n", g_cfg.block_count);
+    return true;
+}
+
+void shutdown() {
+    if (!g_running.load()) return;
+    g_running.store(false);
+#ifdef _WIN32
+    if (g_wave_out) {
+        waveOutReset(g_wave_out);
+        for (uint32_t i = 0; i < RING_BUFFERS; ++i) {
+            waveOutUnprepareHeader(g_wave_out, &g_headers[i], sizeof(WAVEHDR));
+        }
+        waveOutClose(g_wave_out);
+        g_wave_out = nullptr;
+    }
+#endif
+}
+
+void submit_float_block(const float* interleaved_samples, uint32_t sample_frames) {
+    if (!g_running.load() || !interleaved_samples) return;
+    g_blocks_submitted.fetch_add(1, std::memory_order_relaxed);
+#ifdef _WIN32
+    if (!g_wave_out) return;
+    uint32_t idx = g_next_buf % RING_BUFFERS;
+    g_next_buf++;
+
+    auto& dst = g_pcm_buffers[idx];
+    uint32_t frames = (std::min)(sample_frames, BLOCK_FRAMES);
+    uint32_t src_ch = g_cfg.channels >= 2 ? g_cfg.channels : 2;
+
+    for (uint32_t i = 0; i < frames; ++i) {
+        float l = interleaved_samples[i * src_ch + 0] * g_cfg.master_volume;
+        float r = interleaved_samples[i * src_ch + 1] * g_cfg.master_volume;
+        l = (std::max)(-1.0f, (std::min)(1.0f, l));
+        r = (std::max)(-1.0f, (std::min)(1.0f, r));
+        dst[i * 2 + 0] = static_cast<int16_t>(l * 32767.0f);
+        dst[i * 2 + 1] = static_cast<int16_t>(r * 32767.0f);
+    }
+    g_headers[idx].dwBufferLength = frames * 2 * sizeof(int16_t);
+    waveOutWrite(g_wave_out, &g_headers[idx], sizeof(WAVEHDR));
+#endif
+}
+
+uint64_t get_submitted_blocks() {
+    return g_blocks_submitted.load(std::memory_order_relaxed);
+}
+
+} // namespace ps3_audio

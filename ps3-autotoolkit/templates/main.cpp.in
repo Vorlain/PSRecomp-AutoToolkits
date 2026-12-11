@@ -1,12 +1,24 @@
 #include <cstdio>
+#include <cstring>
 #include "ps3_input.hpp"
+#include "ps3_audio.hpp"
+#include "ps3_render_audit.hpp"
 
 extern "C" void ps3_recomp_init_table();
 
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--rsx-audit") == 0) {
+            ps3_audit::RsxRenderAuditor::instance().enable("rsx_render_audit.txt");
+        }
+    }
+
     std::printf("Starting PS3 Recompilation: {{TITLE_NAME}} [{{TITLE_ID}}]\n");
     ps3_input::init();
+    ps3_audio::init();
     ps3_recomp_init_table();
+    ps3_audio::shutdown();
     ps3_input::shutdown();
+    ps3_audit::RsxRenderAuditor::instance().write_report();
     return 0;
 }

@@ -1,0 +1,17 @@
+#pragma once
+#include <cstdint>
+
+namespace ps3_audio {
+
+struct AudioPortConfig {
+    uint32_t channels = 2;       // 2 (Stereo) or 8 (7.1 LPCM)
+    uint32_t block_count = 8;    // 8 or 16 blocks (256 samples per block @ 48kHz)
+    float master_volume = 1.0f;
+};
+
+bool init(const AudioPortConfig& cfg = {});
+void shutdown();
+void submit_float_block(const float* interleaved_samples, uint32_t sample_frames);
+uint64_t get_submitted_blocks();
+
+} // namespace ps3_audio

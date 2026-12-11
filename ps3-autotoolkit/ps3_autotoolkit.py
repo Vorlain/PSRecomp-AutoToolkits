@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--runtime", default=str(ROOT / "runtime"), help="Path to ps3recomp runtime SDK")
     parser.add_argument("--skip-spu", action="store_true", help="Skip embedded SPU binary carving")
     parser.add_argument("--build", action="store_true", help="Run CMake configure & build after scaffolding")
+    parser.add_argument("--package-release", action="store_true", help="Package compiled output into dist/<TITLE_ID>_Windows_x64.zip")
     parser.add_argument("--clean-public", action="store_true", help="Strip copyrighted/local artifacts before release")
     args = parser.parse_args()
 
@@ -48,21 +49,27 @@ def main():
         ingest_args.append("--extract-assets")
 
     run_step("01_ingest_decrypt.py", ingest_args)
+    run_step("10_trophy_trp_extract.py", ["--project", str(out_dir)])
 
     if args.extract_assets:
         run_step("07_unpack_psarc.py", ["--project", str(out_dir)])
 
     run_step("02_prx_nid_scan.py", ["--project", str(out_dir), "--db", str(ROOT / "databases" / "nids.json")])
+    run_step("08_lv2_syscall_scan.py", ["--project", str(out_dir)])
 
     if not args.skip_spu:
         run_step("03_spu_carver.py", ["--project", str(out_dir)])
 
+    run_step("09_rsx_shader_scan.py", ["--project", str(out_dir)])
     run_step("04_lift_and_patch.py", ["--project", str(out_dir), "--runtime", args.runtime])
 
     scaffold_args = ["--project", str(out_dir), "--runtime", args.runtime]
     if args.build:
         scaffold_args.append("--build")
     run_step("05_scaffold_build.py", scaffold_args)
+
+    if args.package_release:
+        run_step("11_package_release.py", ["--project", str(out_dir)])
 
     if args.clean_public:
         run_step("06_sanitize_tree.py", ["--project", str(out_dir)])

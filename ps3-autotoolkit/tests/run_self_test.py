@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+import json
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TEST_ROOT = ROOT / "tests" / "_selftest_tmp"
+
+def build_synthetic_sfo(title_id: str, title_name: str) -> bytes:
+    entries = [
+        ("APP_VER", 0x0204, b"01.00\x00\x00\x00"),
+        ("TITLE", 0x0204, title_name.encode("utf-8") + b"\x00"),
+        ("TITLE_ID", 0x0204, title_id.encode("utf-8") + b"\x00"),
+    ]
+    key_table = bytearray()
+    data_table = bytearray()
+    index_table = bytearray()
+
+    for k, fmt, val in entries:
+        k_off = len(key_table)
+        key_table.extend(k.encode("utf-8") + b"\x00")
+        v_off = len(data_table)
+        data_table.extend(val)
+        while len(data_table) % 4 != 0:
+            data_table.append(0)
+        index_table.extend(struct.pack("<HHIII", k_off, fmt, len(val), len(val), v_off))
+
+    while len(key_table) % 4 != 0:
+        key_table.append(0)
+
+    key_table_off = 20 + len(index_table)
+    data_table_off = key_table_off + len(key_table)
+    hdr = struct.pack("<IIIII", 0x46535000, 0x00000101, key_table_off, data_table_off, len(entries))
+    return bytes(hdr + index_table + key_table + data_table)
+
+def build_synthetic_spu_elf() -> bytes:
+    # Minimal 32-bit Big-Endian EM_SPU (23) ELF
+    hdr = bytearray(52)
+    hdr[0:4] = b"\x7fELF"
+    hdr[4] = 1  # ELFCLASS32
+    hdr[5] = 2  # ELFDATA2MSB
+    hdr[6] = 1
+    struct.pack_into(">HHIIIIIHHHHHH", hdr, 16, 2, 23, 1, 0x100, 0, 52, 0, 52, 0, 0, 40, 1, 0)
+    shdr = bytearray(40)
+    return bytes(hdr + shdr)
+
+def build_synthetic_ppu_elf() -> bytes:
+    # Build 64-bit Big-Endian PS3 ELF with PT_LOAD (.text + embedded SPU + Cg shader) and .opd section
+    spu_blob = build_synthetic_spu_elf()
+    cg_blob = b"CG\x00\x00" + struct.pack(">HHI", 7003, 1, 32) + (b"\x00" * 20)
+
+    # PowerPC64 instructions: li r11, 41 (0x39600029); sc (0x44000002); blr (0x4E800020)
+    text_code = struct.pack(">III", 0x39600029, 0x44000002, 0x4E800020) + spu_blob + cg_blob
+    opd_data = struct.pack(">II", 0x00010100, 0x00020000)
+    shstrtab = b"\x00.text\x00.opd\x00.shstrtab\x00"
+
+    ehdr_size = 64
+    phdr_size = 56
+    text_off = 0x100
+    opd_off = text_off + len(text_code)
+    shstr_off = opd_off + len(opd_data)
+    shdr_off = (shstr_off + len(shstrtab) + 7) & ~7
+
+    total_size = shdr_off + 4 * 64
+    buf = bytearray(total_size)
+
+    # ELF64 Big-Endian Header
+    buf[0:4] = b"\x7fELF"
+    buf[4] = 2  # ELFCLASS64
+    buf[5] = 2  # ELFDATA2MSB
+    buf[6] = 1
+    struct.pack_into(">HHIQQQIHHHHHH", buf, 16,
+        2, 21, 1, 0x00010100, ehdr_size, shdr_off, 0, ehdr_size, phdr_size, 1, 64, 4, 3
+    )
+
+    # PT_LOAD (PF_R | PF_X = 5)
+    struct.pack_into(">IIQQQQQQ", buf, ehdr_size,
+        1, 5, text_off, 0x00010100, 0x00010100, len(text_code), len(text_code), 0x100
+    )
+
+    buf[text_off:text_off + len(text_code)] = text_code
+    buf[opd_off:opd_off + len(opd_data)] = opd_data
+    buf[shstr_off:shstr_off + len(shstrtab)] = shstrtab
+
+    # Section 1: .text
+    struct.pack_into(">IIQQQQIIQQ", buf, shdr_off + 1 * 64, 1, 1, 6, 0x00010100, text_off, len(text_code), 0, 0, 4, 0)
+    # Section 2: .opd
+    struct.pack_into(">IIQQQQIIQQ", buf, shdr_off + 2 * 64, 7, 1, 3, 0x00020000, opd_off, len(opd_data), 0, 0, 8, 0)
+    # Section 3: .shstrtab
+    struct.pack_into(">IIQQQQIIQQ", buf, shdr_off + 3 * 64, 12, 3, 0, 0, shstr_off, len(shstrtab), 0, 0, 1, 0)
+
+    return bytes(buf)
+
+def main():
+    if TEST_ROOT.exists():
+        shutil.rmtree(TEST_ROOT)
+
+    game_dir = TEST_ROOT / "mock_dump" / "PS3_GAME"
+    usr_dir = game_dir / "USRDIR"
+    usr_dir.mkdir(parents=True, exist_ok=True)
+
+    (game_dir / "PARAM.SFO").write_bytes(build_synthetic_sfo("TEST99999", "PS3 AutoToolkit SelfTest"))
+    (usr_dir / "EBOOT.BIN").write_bytes(build_synthetic_ppu_elf())
+
+    out_proj = TEST_ROOT / "out_project"
+    cmd = [
+        sys.executable, str(ROOT / "ps3_autotoolkit.py"),
+        "--input", str(game_dir),
+        "--out", str(out_proj),
+        "--package-release"
+    ]
+    res = subprocess.run(cmd)
+    assert res.returncode == 0, "Pipeline exited with non-zero status"
+
+    # Verify all generated outputs
+    assert (out_proj / "CMakeLists.txt").exists(), "Missing CMakeLists.txt"
+    assert (out_proj / "src" / "ps3_input.cpp").exists(), "Missing DualSense/DualShock/XInput/KBM runtime"
+    assert (out_proj / "src" / "ps3_audio.cpp").exists(), "Missing 48kHz audio runtime"
+    assert (out_proj / "src" / "ps3_render_audit.hpp").exists(), "Missing RSX render audit header"
+    assert (out_proj / "src" / "lv2_syscall_stubs.cpp").exists(), "Missing LV2 syscall stubs"
+    assert (out_proj / "dist" / "TEST99999_Windows_x64.zip").exists(), "Missing packaged release zip"
+
+    spu_manifest = json.loads((out_proj / "work" / "spu_manifest.json").read_text(encoding="utf-8"))
+    assert len(spu_manifest) == 1, f"Expected 1 carved SPU ELF, found {len(spu_manifest)}"
+
+    syscalls = json.loads((out_proj / "work" / "lv2_syscalls.json").read_text(encoding="utf-8"))
+    assert any(s["id"] == 41 for s in syscalls), "Expected sys_ppu_thread_create (41) in LV2 scan"
+
+    shaders = json.loads((out_proj / "work" / "rsx_shaders.json").read_text(encoding="utf-8"))
+    assert len(shaders) == 1, f"Expected 1 carved RSX shader, found {len(shaders)}"
+
+    shutil.rmtree(TEST_ROOT)
+    print("\n[PASS] PS3 Auto-Toolkit End-to-End Self-Test PASSED (SFO, PPU OPD, LV2 Syscalls, SPU Carver, RSX Shaders, Input/Audio/Audit Scaffolding & Release Zip).")
+
+if __name__ == "__main__":
+    main()

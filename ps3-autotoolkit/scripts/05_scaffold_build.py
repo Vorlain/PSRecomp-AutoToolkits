@@ -42,6 +42,10 @@ def main():
     render_template(tpl_dir / "main.cpp.in", proj / "src" / "main.cpp", subs)
     render_template(tpl_dir / "ps3_input.hpp.in", proj / "src" / "ps3_input.hpp", subs)
     render_template(tpl_dir / "ps3_input.cpp.in", proj / "src" / "ps3_input.cpp", subs)
+    render_template(tpl_dir / "ps3_audio.hpp.in", proj / "src" / "ps3_audio.hpp", subs)
+    render_template(tpl_dir / "ps3_audio.cpp.in", proj / "src" / "ps3_audio.cpp", subs)
+    render_template(tpl_dir / "ps3_render_audit.hpp.in", proj / "src" / "ps3_render_audit.hpp", subs)
+    render_template(tpl_dir / "auto_rsx_audit.ps1.in", proj / "tools" / "auto_rsx_audit.ps1", subs)
     render_template(tpl_dir / "recomp_manifest.json.in", proj / "recomp_manifest.json", subs)
     render_template(
         tpl_dir / ".github" / "workflows" / "build-windows.yml.in",
@@ -50,7 +54,7 @@ def main():
     )
 
     shutil.copy2(tpl_dir / "gitignore.in", proj / ".gitignore")
-    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, PS3 Input Runtime (DualSense/DualShock/XInput/KBM), RecompLauncher manifest, and GitHub CI.")
+    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, Input (DualSense/DualShock/XInput/KBM), Audio (48kHz LPCM), RSX Render Audit, RecompLauncher manifest, and GitHub CI.")
 
     if args.build:
         build_dir = proj / "build"

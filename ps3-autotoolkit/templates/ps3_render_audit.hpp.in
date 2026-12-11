@@ -1,0 +1,97 @@
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <atomic>
+
+namespace ps3_audit {
+
+struct RsxFrameStats {
+    uint64_t frame_index = 0;
+    uint32_t draw_calls = 0;
+    uint32_t flip_calls = 0;
+    uint32_t unmapped_ea_faults = 0;
+    uint32_t null_shader_draws = 0;
+    uint32_t unbound_texture_draws = 0;
+    uint32_t out_of_bounds_vertices = 0;
+    uint32_t fifo_put_get_stalls = 0;
+};
+
+class RsxRenderAuditor {
+public:
+    static RsxRenderAuditor& instance() {
+        static RsxRenderAuditor inst;
+        return inst;
+    }
+
+    void enable(const char* report_path = "rsx_render_audit.txt") {
+        report_path_ = report_path;
+        enabled_.store(true, std::memory_order_relaxed);
+    }
+
+    bool is_enabled() const { return enabled_.load(std::memory_order_relaxed); }
+
+    void on_draw(uint32_t prim_type, uint32_t vert_count, bool has_fp, bool has_vp, uint32_t tex_mask) {
+        if (!is_enabled()) return;
+        current_.draw_calls++;
+        if (!has_fp || !has_vp) current_.null_shader_draws++;
+        if (tex_mask == 0) current_.unbound_texture_draws++;
+    }
+
+    void on_vertex_bounds_check(float x, float y, float z, float w) {
+        if (!is_enabled()) return;
+        if (w <= 0.0f || x < -w || x > w || y < -w || y > w) {
+            current_.out_of_bounds_vertices++;
+        }
+    }
+
+    void on_fifo_stall() {
+        if (!is_enabled()) return;
+        current_.fifo_put_get_stalls++;
+    }
+
+    void on_flip(uint32_t buffer_id, uint32_t flip_mode) {
+        if (!is_enabled()) return;
+        current_.flip_calls++;
+        if (current_.draw_calls == 0) {
+            mid_frame_or_empty_flips_++;
+        }
+        total_draws_ += current_.draw_calls;
+        total_null_shaders_ += current_.null_shader_draws;
+        total_unbound_tex_ += current_.unbound_texture_draws;
+        total_oob_verts_ += current_.out_of_bounds_vertices;
+        total_stalls_ += current_.fifo_put_get_stalls;
+        total_frames_++;
+        current_ = RsxFrameStats{};
+        current_.frame_index = total_frames_;
+    }
+
+    void write_report() const {
+        if (!is_enabled()) return;
+        std::FILE* f = std::fopen(report_path_, "w");
+        if (!f) return;
+        std::fprintf(f, "=== PS3 RSX Render Audit & Diagnostics Report ===\n");
+        std::fprintf(f, "Captured Frames          : %llu\n", static_cast<unsigned long long>(total_frames_));
+        std::fprintf(f, "Total RSX Draw Calls     : %llu\n", static_cast<unsigned long long>(total_draws_));
+        std::fprintf(f, "Empty / Mid-Frame Flips  : %llu\n", static_cast<unsigned long long>(mid_frame_or_empty_flips_));
+        std::fprintf(f, "Null VP/FP Shader Draws  : %llu\n", static_cast<unsigned long long>(total_null_shaders_));
+        std::fprintf(f, "Unbound Texture Draws    : %llu\n", static_cast<unsigned long long>(total_unbound_tex_));
+        std::fprintf(f, "Frustum Clipped Vertices : %llu\n", static_cast<unsigned long long>(total_oob_verts_));
+        std::fprintf(f, "FIFO PUT/GET Ring Stalls : %llu\n", static_cast<unsigned long long>(total_stalls_));
+        std::fclose(f);
+        std::printf("[RSX-AUDIT] Diagnostic report saved -> %s\n", report_path_);
+    }
+
+private:
+    std::atomic<bool> enabled_{false};
+    const char* report_path_ = "rsx_render_audit.txt";
+    RsxFrameStats current_{};
+    uint64_t total_frames_ = 0;
+    uint64_t total_draws_ = 0;
+    uint64_t mid_frame_or_empty_flips_ = 0;
+    uint64_t total_null_shaders_ = 0;
+    uint64_t total_unbound_tex_ = 0;
+    uint64_t total_oob_verts_ = 0;
+    uint64_t total_stalls_ = 0;
+};
+
+} // namespace ps3_audit
