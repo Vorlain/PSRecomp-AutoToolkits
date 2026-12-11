@@ -1,4 +1,4 @@
-﻿import os, sys, json, struct
+import os, sys, json, struct
 
 DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'nid_db.json')
 
@@ -282,6 +282,15 @@ if __name__ == '__main__':
                 }
                 if fn in ft: return ft[fn]
             if rs == 0x14 and fn == 0x20: return f'cpu.f[{sa}] = (float)std::bit_cast<int32_t>(cpu.f[{rd}]);'
+        if op == 0x12:  # COP2 VFPU mfv / mtv
+            vreg = w & 0x7F
+            if rs == 0x03: return f'cpu.set({rt}, std::bit_cast<uint32_t>(cpu.v[{vreg}]));'
+            if rs == 0x07: return f'cpu.v[{vreg}] = std::bit_cast<float>(cpu.r[{rt}]);'
+            return f'cpu.vfpu_exec(0x{w:08X}u);'
+        if op in (0x32, 0x3A):  # VFPU lv.s / sv.s
+            vreg = ((w & 3) << 5) | rt
+            off = sext16(w & 0xFFFC)
+            return f'cpu.v[{vreg}] = std::bit_cast<float>(cpu.read32(cpu.r[{rs}] + ({off})));' if op == 0x32 else f'cpu.write32(cpu.r[{rs}] + ({off}), std::bit_cast<uint32_t>(cpu.v[{vreg}]));'
         if op in (0x36, 0x3E):  # VFPU lv.q / sv.q
             vt = ((w & 3) << 5) | rt
             off = sext16(w & 0xFFFC)

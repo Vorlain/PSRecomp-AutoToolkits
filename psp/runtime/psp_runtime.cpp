@@ -34,7 +34,7 @@ void PspCpu::vfpu_load_q(uint32_t vt, uint32_t addr) {
 void PspCpu::vfpu_store_q(uint32_t vt, uint32_t addr) {
     for (uint32_t i = 0; i < 4; ++i) write32(addr + i * 4, std::bit_cast<uint32_t>(v[(vt + i) & 127u]));
 }
-void PspCpu::vfpu_exec(uint32_t) {}
+// PspCpu::vfpu_exec implemented in psp_vfpu.cpp
 
 void PspCpu::call(uint32_t target) {
     if (!running) return;
