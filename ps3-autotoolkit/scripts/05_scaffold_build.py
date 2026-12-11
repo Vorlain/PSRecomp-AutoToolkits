@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def render_template(tpl_path: Path, dest_path: Path, subs: dict):
+    text = tpl_path.read_text(encoding="utf-8")
+    for k, v in subs.items():
+        text = text.replace(f"{{{{{k}}}}}", str(v))
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_text(text, encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--runtime", required=True)
+    parser.add_argument("--build", action="store_true")
+    args = parser.parse_args()
+
+    proj = Path(args.project)
+    meta_file = proj / "work" / "title_meta.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+
+    title_id = meta.get("TITLE_ID", "BLUS00000").strip()
+    title_name = meta.get("TITLE", proj.name).strip()
+    target_name = "".join(c if c.isalnum() else "_" for c in title_name) or "ps3_recomp_app"
+
+    subs = {
+        "TARGET_NAME": target_name,
+        "TITLE_ID": title_id,
+        "TITLE_NAME": title_name,
+        "RUNTIME_DIR": Path(args.runtime).as_posix(),
+    }
+
+    tpl_dir = TOOLKIT_ROOT / "templates"
+    render_template(tpl_dir / "CMakeLists.txt.in", proj / "CMakeLists.txt", subs)
+    render_template(tpl_dir / "config.toml.in", proj / "config.toml", subs)
+    render_template(tpl_dir / "main.cpp.in", proj / "src" / "main.cpp", subs)
+    render_template(tpl_dir / "recomp_manifest.json.in", proj / "recomp_manifest.json", subs)
+    render_template(
+        tpl_dir / ".github" / "workflows" / "build-windows.yml.in",
+        proj / ".github" / "workflows" / "build-windows.yml",
+        subs
+    )
+
+    shutil.copy2(tpl_dir / "gitignore.in", proj / ".gitignore")
+    print("[OK] Scaffolded CMakeLists.txt, config.toml, main.cpp, RecompLauncher manifest, and GitHub CI.")
+
+    if args.build:
+        build_dir = proj / "build"
+        subprocess.run(["cmake", "-S", str(proj), "-B", str(build_dir), "-G", "Ninja"], check=False)
+        subprocess.run(["cmake", "--build", str(build_dir), "--config", "Release"], check=False)
+
+
+if __name__ == "__main__":
+    main()

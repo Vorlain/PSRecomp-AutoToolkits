@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SCRIPTS = ROOT / "scripts"
+
+def run_step(script_name: str, args: list[str]):
+    script_path = SCRIPTS / script_name
+    print(f"\n{'='*60}\n[PIPELINE] Running {script_name}\n{'='*60}")
+    cmd = [sys.executable, str(script_path)] + args
+    res = subprocess.run(cmd)
+    if res.returncode != 0:
+        print(f"[ERROR] {script_name} failed with exit code {res.returncode}")
+        sys.exit(res.returncode)
+
+def main():
+    parser = argparse.ArgumentParser(description="PS3 Static Recompilation Auto-Toolkit")
+    parser.add_argument("--input", "-i", required=True, help="Path to PS3_GAME folder, ISO, PKG, or EBOOT.BIN")
+    parser.add_argument("--out", "-o", required=True, help="Output recompilation project directory")
+    parser.add_argument("--update", "-u", action="append", default=[], help="Path(s) to game update .pkg file(s)")
+    parser.add_argument("--dlc", "-d", action="append", default=[], help="Path(s) to DLC .pkg file(s) or folder")
+    parser.add_argument("--rap", "-r", action="append", default=[], help="Path(s) to .rap license file(s) or folder")
+    parser.add_argument("--extract-assets", action="store_true", help="Extract & unpack .psarc/data archives")
+    parser.add_argument("--update-nids", action="store_true", help="Refresh NID database from RPCS3 before scanning")
+    parser.add_argument("--runtime", default=str(ROOT / "runtime"), help="Path to ps3recomp runtime SDK")
+    parser.add_argument("--skip-spu", action="store_true", help="Skip embedded SPU binary carving")
+    parser.add_argument("--build", action="store_true", help="Run CMake configure & build after scaffolding")
+    parser.add_argument("--clean-public", action="store_true", help="Strip copyrighted/local artifacts before release")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.update_nids:
+        run_step("update_nid_db.py", ["--db", str(ROOT / "databases" / "nids.json")])
+
+    ingest_args = ["--input", args.input, "--out", str(out_dir)]
+    for u in args.update:
+        ingest_args.extend(["--update", u])
+    for d in args.dlc:
+        ingest_args.extend(["--dlc", d])
+    for r in args.rap:
+        ingest_args.extend(["--rap", r])
+    if args.extract_assets:
+        ingest_args.append("--extract-assets")
+
+    run_step("01_ingest_decrypt.py", ingest_args)
+
+    if args.extract_assets:
+        run_step("07_unpack_psarc.py", ["--project", str(out_dir)])
+
+    run_step("02_prx_nid_scan.py", ["--project", str(out_dir), "--db", str(ROOT / "databases" / "nids.json")])
+
+    if not args.skip_spu:
+        run_step("03_spu_carver.py", ["--project", str(out_dir)])
+
+    run_step("04_lift_and_patch.py", ["--project", str(out_dir), "--runtime", args.runtime])
+
+    scaffold_args = ["--project", str(out_dir), "--runtime", args.runtime]
+    if args.build:
+        scaffold_args.append("--build")
+    run_step("05_scaffold_build.py", scaffold_args)
+
+    if args.clean_public:
+        run_step("06_sanitize_tree.py", ["--project", str(out_dir)])
+
+    print(f"\n[DONE] PS3 Recompilation Project ready at: {out_dir}")
+
+if __name__ == "__main__":
+    main()

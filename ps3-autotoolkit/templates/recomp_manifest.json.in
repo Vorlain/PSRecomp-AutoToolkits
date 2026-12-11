@@ -1,0 +1,7 @@
+{
+  "name": "{{TITLE_NAME}}",
+  "title_id": "{{TITLE_ID}}",
+  "platform": "PS3",
+  "executable": "{{TARGET_NAME}}.exe",
+  "config": "config.toml"
+}

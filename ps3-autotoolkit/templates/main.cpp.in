@@ -1,0 +1,9 @@
+#include <cstdio>
+
+extern "C" void ps3_recomp_init_table();
+
+int main(int argc, char** argv) {
+    std::printf("Starting PS3 Recompilation: {{TITLE_NAME}} [{{TITLE_ID}}]\n");
+    ps3_recomp_init_table();
+    return 0;
+}

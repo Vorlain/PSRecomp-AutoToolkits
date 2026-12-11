@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.24)
+project({{TARGET_NAME}} LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+file(GLOB_RECURSE PROJECT_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+)
+
+add_executable({{TARGET_NAME}} ${PROJECT_SOURCES})
+
+target_include_directories({{TARGET_NAME}} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "{{RUNTIME_DIR}}/include"
+)
+
+if(WIN32)
+    target_compile_definitions({{TARGET_NAME}} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()

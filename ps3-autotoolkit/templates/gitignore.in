@@ -1,0 +1,11 @@
+build/
+work/
+*.bin
+*.self
+*.sprx
+*.elf
+*.prx
+*.iso
+*.pkg
+*.rap
+keys/

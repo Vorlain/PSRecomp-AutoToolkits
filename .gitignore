@@ -1,13 +1,28 @@
-﻿build/
-out/
-*.iso
-*.cso
-*.pbp
-*.bin
-*.prx
-*.elf
-*.exe
-*.obj
-*.o
+# Python & OS
 __pycache__/
-*.pyc
+*.py[cod]
+.DS_Store
+Thumbs.db
+
+# External binaries, SDKs, and private keys
+**/bin/*.exe
+**/bin/*.dll
+**/keys/
+*.rap
+*.rif
+
+# Test outputs and staging directories
+test_output/
+GoW_PS3_Test/
+BLUS12345_Recomp/
+Output_Project/
+**/work/
+**/build/
+*.pkg
+*.iso
+*.bin
+*.self
+*.sprx
+*.elf
+*.prx
+*.bak
