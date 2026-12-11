@@ -178,7 +178,50 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
         cpu.write32(cpu.r[5], 100); cpu.r[2] = 0;
     } else if (fn == "sceRtcGetCurrentTick") {
         cpu.write32(cpu.r[4], frame_count * 16667u); cpu.write32(cpu.r[4] + 4, 0); cpu.r[2] = 0;
-    } else if (fn == "sceUtilitySavedataInitStart" || fn == "sceUtilityMsgDialogInitStart") {
+    } else if (fn == "sceUtilitySavedataInitStart") {
+        uint32_t param_addr = cpu.r[4];
+        if (uint8_t* p = translate_ptr(param_addr)) {
+            int32_t mode = 0;
+            std::memcpy(&mode, p + 0x30, 4);
+            char game_name[16]{}, save_name[24]{}, file_name[16]{};
+            std::memcpy(game_name, p + 0x38, 13);
+            std::memcpy(save_name, p + 0x48, 20);
+            std::memcpy(file_name, p + 0x60, 13);
+            uint32_t data_buf = 0, data_size = 0;
+            std::memcpy(&data_buf, p + 0x6C, 4);
+            std::memcpy(&data_size, p + 0x70, 4);
+
+            std::string gdir = game_name[0] ? game_name : "PSP_GAME";
+            std::string sdir = save_name[0] ? save_name : "DATA00";
+            std::string fname = file_name[0] ? file_name : "DATA.BIN";
+            fs::path save_path = fs::path("saves") / gdir / sdir / fname;
+            fs::create_directories(save_path.parent_path());
+
+            int32_t res_code = 0;
+            uint8_t* guest_buf = translate_ptr(data_buf);
+            // Modes: 0/2/4/8 = LOAD, 1/3/5/9 = SAVE
+            if ((mode & 1) == 1) {
+                if (guest_buf && data_size > 0) {
+                    if (FILE* sf = std::fopen(save_path.string().c_str(), "wb")) {
+                        std::fwrite(guest_buf, 1, data_size, sf);
+                        std::fclose(sf);
+                    }
+                }
+            } else {
+                if (FILE* sf = std::fopen(save_path.string().c_str(), "rb")) {
+                    if (guest_buf && data_size > 0) {
+                        uint32_t n = (uint32_t)std::fread(guest_buf, 1, data_size, sf);
+                        std::memcpy(p + 0x74, &n, 4); // dataSize read
+                    }
+                    std::fclose(sf);
+                } else {
+                    res_code = (int32_t)0x80110307u; // NO_DATA
+                }
+            }
+            std::memcpy(p + 0x24, &res_code, 4); // base.result
+        }
+        cpu.r[2] = 0;
+    } else if (fn == "sceUtilityMsgDialogInitStart") {
         cpu.r[2] = 0;
     } else if (fn == "sceUtilitySavedataGetStatus" || fn == "sceUtilityMsgDialogGetStatus") {
         cpu.r[2] = 3;
