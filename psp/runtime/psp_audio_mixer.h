@@ -26,13 +26,21 @@ struct PspSasVoice {
     int vol_r = 0x1000;
 };
 
+struct PspBgmStream {
+    bool active = false;
+    std::vector<int16_t> pcm_stereo;
+    size_t read_cursor = 0;
+};
+
 class PspAudioMixer {
 public:
     static constexpr int MAX_CHANNELS = 8;
     static constexpr int MAX_SAS_VOICES = 32;
+    static constexpr int MAX_BGM_STREAMS = 16;
 
     PspAudioChannel channels[MAX_CHANNELS]{};
     PspSasVoice sas_voices[MAX_SAS_VOICES]{};
+    PspBgmStream bgm_streams[MAX_BGM_STREAMS]{};
     uint32_t sas_grain_samples = 256;
 
     int ch_reserve(int ch, uint32_t sample_count, int format);
@@ -51,4 +59,10 @@ public:
     void sas_set_pitch(int voice, uint32_t pitch);
     void sas_set_volume(int voice, int left, int right);
     void sas_core_mix(const uint8_t* ram, uint32_t ram_base, uint32_t ram_size, int16_t* out_stereo);
+
+    // Windows Media Foundation MP3 / AAC / ATRAC3+ BGM stream decoding
+    int bgm_open_stream(const uint8_t* data, uint32_t size);
+    int bgm_decode_frame(PspHostPlatform& host, int handle, int16_t* guest_out, uint32_t max_samples, uint32_t& samples_written, uint32_t& is_end);
+    int bgm_remain_frames(int handle) const;
+    void bgm_close_stream(int handle);
 };

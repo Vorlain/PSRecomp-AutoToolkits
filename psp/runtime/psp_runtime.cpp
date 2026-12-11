@@ -170,12 +170,40 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
         if (out) host.play_audio_pcm16(out, (int)audio.sas_grain_samples, 2);
         cpu.r[2] = 0;
     } else if (fn == "sceAtracSetDataAndGetID") {
-        cpu.r[2] = 1;
+        int id = audio.bgm_open_stream(translate_ptr(cpu.r[4]), cpu.r[5]);
+        cpu.r[2] = (id > 0) ? (uint32_t)id : 1u;
     } else if (fn == "sceAtracDecodeData") {
-        if (uint8_t* out = translate_ptr(cpu.r[5])) std::memset(out, 0, 2048 * 4);
-        cpu.write32(cpu.r[6], 2048); cpu.write32(cpu.r[7], 1); cpu.write32(cpu.r[8], 0); cpu.r[2] = 0;
+        int16_t* out = reinterpret_cast<int16_t*>(translate_ptr(cpu.r[5]));
+        uint32_t written = 0, is_end = 0;
+        audio.bgm_decode_frame(host, (int)cpu.r[4], out, 2048, written, is_end);
+        cpu.write32(cpu.r[6], written); cpu.write32(cpu.r[7], is_end); cpu.write32(cpu.r[8], (uint32_t)audio.bgm_remain_frames((int)cpu.r[4]));
+        cpu.r[2] = 0;
     } else if (fn == "sceAtracGetRemainFrame") {
-        cpu.write32(cpu.r[5], 100); cpu.r[2] = 0;
+        cpu.write32(cpu.r[5], (uint32_t)audio.bgm_remain_frames((int)cpu.r[4])); cpu.r[2] = 0;
+    } else if (fn == "sceAtracReleaseAtracID") {
+        audio.bgm_close_stream((int)cpu.r[4]); cpu.r[2] = 0;
+    } else if (fn == "sceMp3InitResource" || fn == "sceMp3TermResource" || fn == "sceMp3Init") {
+        cpu.r[2] = 0;
+    } else if (fn == "sceMp3ReserveMp3Handle") {
+        uint32_t info_addr = cpu.r[4];
+        const uint8_t* mp3_buf = nullptr;
+        uint32_t mp3_sz = 0;
+        if (const uint8_t* info = translate_ptr(info_addr)) {
+            uint32_t buf_ptr = 0;
+            std::memcpy(&buf_ptr, info + 0x10, 4);
+            std::memcpy(&mp3_sz, info + 0x14, 4);
+            mp3_buf = translate_ptr(buf_ptr);
+        }
+        int id = audio.bgm_open_stream(mp3_buf, mp3_sz);
+        cpu.r[2] = (id > 0) ? (uint32_t)id : 1u;
+    } else if (fn == "sceMp3Decode") {
+        uint32_t dst_ptr_addr = cpu.r[5];
+        int16_t* out = reinterpret_cast<int16_t*>(translate_ptr(cpu.read32(dst_ptr_addr)));
+        uint32_t written = 0, is_end = 0;
+        audio.bgm_decode_frame(host, (int)cpu.r[4], out, 1152, written, is_end);
+        cpu.r[2] = written * 4;
+    } else if (fn == "sceMp3ReleaseMp3Handle") {
+        audio.bgm_close_stream((int)cpu.r[4]); cpu.r[2] = 0;
     } else if (fn == "sceRtcGetCurrentTick") {
         cpu.write32(cpu.r[4], frame_count * 16667u); cpu.write32(cpu.r[4] + 4, 0); cpu.r[2] = 0;
     } else if (fn == "sceUtilitySavedataInitStart") {

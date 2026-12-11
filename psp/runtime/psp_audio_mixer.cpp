@@ -156,3 +156,158 @@ void PspAudioMixer::sas_core_mix(const uint8_t* ram, uint32_t ram_base, uint32_t
         }
     }
 }
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <objbase.h>
+#include <shlwapi.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+
+static bool decode_with_wmf(const uint8_t* data, uint32_t size, std::vector<int16_t>& out_pcm) {
+    if (!data || size == 0) return false;
+
+    using PFN_MFStartup = HRESULT(WINAPI*)(ULONG, DWORD);
+    using PFN_MFCreateSourceReaderFromByteStream = HRESULT(WINAPI*)(IMFByteStream*, IMFAttributes*, IMFSourceReader**);
+    using PFN_MFCreateMFByteStreamOnStream = HRESULT(WINAPI*)(IStream*, IMFByteStream**);
+    using PFN_MFCreateMediaType = HRESULT(WINAPI*)(IMFMediaType**);
+
+    static HMODULE hMfPlat = LoadLibraryA("mfplat.dll");
+    static HMODULE hMfRw = LoadLibraryA("mfreadwrite.dll");
+    static HMODULE hShlwapi = LoadLibraryA("shlwapi.dll");
+    if (!hMfPlat || !hMfRw || !hShlwapi) return false;
+
+    auto pMFStartup = reinterpret_cast<PFN_MFStartup>(GetProcAddress(hMfPlat, "MFStartup"));
+    auto pMFCreateSourceReaderFromByteStream = reinterpret_cast<PFN_MFCreateSourceReaderFromByteStream>(GetProcAddress(hMfRw, "MFCreateSourceReaderFromByteStream"));
+    auto pMFCreateMFByteStreamOnStream = reinterpret_cast<PFN_MFCreateMFByteStreamOnStream>(GetProcAddress(hMfPlat, "MFCreateMFByteStreamOnStream"));
+    auto pMFCreateMediaType = reinterpret_cast<PFN_MFCreateMediaType>(GetProcAddress(hMfPlat, "MFCreateMediaType"));
+    using PFN_SHCreateMemStream = IStream*(WINAPI*)(const BYTE*, UINT);
+    auto pSHCreateMemStream = reinterpret_cast<PFN_SHCreateMemStream>(GetProcAddress(hShlwapi, "SHCreateMemStream"));
+
+    if (!pMFStartup || !pMFCreateSourceReaderFromByteStream || !pMFCreateMFByteStreamOnStream || !pMFCreateMediaType || !pSHCreateMemStream)
+        return false;
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    pMFStartup(MF_VERSION, 0);
+
+    IStream* mem_stream = pSHCreateMemStream(data, size);
+    if (!mem_stream) return false;
+
+    IMFByteStream* mf_byte_stream = nullptr;
+    if (FAILED(pMFCreateMFByteStreamOnStream(mem_stream, &mf_byte_stream))) {
+        mem_stream->Release();
+        return false;
+    }
+
+    IMFSourceReader* reader = nullptr;
+    if (FAILED(pMFCreateSourceReaderFromByteStream(mf_byte_stream, nullptr, &reader))) {
+        mf_byte_stream->Release();
+        mem_stream->Release();
+        return false;
+    }
+
+    IMFMediaType* pcm_type = nullptr;
+    if (SUCCEEDED(pMFCreateMediaType(&pcm_type))) {
+        pcm_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        pcm_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+        pcm_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+        pcm_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100);
+        pcm_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, pcm_type);
+        pcm_type->Release();
+    }
+
+    out_pcm.clear();
+    while (true) {
+        DWORD flags = 0;
+        IMFSample* sample = nullptr;
+        HRESULT hr = reader->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, nullptr, &sample);
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+            if (sample) sample->Release();
+            break;
+        }
+        if (sample) {
+            IMFMediaBuffer* buf = nullptr;
+            if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf))) {
+                BYTE* ptr = nullptr;
+                DWORD len = 0;
+                if (SUCCEEDED(buf->Lock(&ptr, nullptr, &len)) && ptr && len >= 2) {
+                    size_t count = len / 2;
+                    size_t old_sz = out_pcm.size();
+                    out_pcm.resize(old_sz + count);
+                    std::memcpy(out_pcm.data() + old_sz, ptr, count * 2);
+                    buf->Unlock();
+                }
+                buf->Release();
+            }
+            sample->Release();
+        }
+    }
+
+    reader->Release();
+    mf_byte_stream->Release();
+    mem_stream->Release();
+    return !out_pcm.empty();
+}
+
+int PspAudioMixer::bgm_open_stream(const uint8_t* data, uint32_t size) {
+    int slot = -1;
+    for (int i = 1; i < MAX_BGM_STREAMS; ++i) {
+        if (!bgm_streams[i].active) { slot = i; break; }
+    }
+    if (slot < 0) return -1;
+
+    bgm_streams[slot].active = true;
+    bgm_streams[slot].read_cursor = 0;
+    bgm_streams[slot].pcm_stereo.clear();
+    decode_with_wmf(data, size, bgm_streams[slot].pcm_stereo);
+    return slot;
+}
+
+int PspAudioMixer::bgm_decode_frame(PspHostPlatform& host, int handle, int16_t* guest_out, uint32_t max_samples, uint32_t& samples_written, uint32_t& is_end) {
+    samples_written = max_samples;
+    is_end = 0;
+    if (handle <= 0 || handle >= MAX_BGM_STREAMS || !bgm_streams[handle].active) {
+        if (guest_out) std::memset(guest_out, 0, max_samples * 4);
+        is_end = 1;
+        return 0;
+    }
+
+    auto& st = bgm_streams[handle];
+    size_t total_frames = st.pcm_stereo.size() / 2;
+    if (total_frames == 0) {
+        if (guest_out) std::memset(guest_out, 0, max_samples * 4);
+        return 0;
+    }
+
+    size_t avail = (st.read_cursor < total_frames) ? (total_frames - st.read_cursor) : 0;
+    uint32_t to_copy = (uint32_t)(std::min<size_t>)(max_samples, avail);
+    if (to_copy > 0) {
+        const int16_t* src = st.pcm_stereo.data() + st.read_cursor * 2;
+        if (guest_out) std::memcpy(guest_out, src, to_copy * 4);
+        host.play_audio_pcm16(src, (int)to_copy, 2);
+        st.read_cursor += to_copy;
+    }
+    if (to_copy < max_samples && guest_out) {
+        std::memset(guest_out + to_copy * 2, 0, (max_samples - to_copy) * 4);
+    }
+    samples_written = to_copy;
+    is_end = (st.read_cursor >= total_frames) ? 1u : 0u;
+    return 0;
+}
+
+int PspAudioMixer::bgm_remain_frames(int handle) const {
+    if (handle <= 0 || handle >= MAX_BGM_STREAMS || !bgm_streams[handle].active) return 0;
+    const auto& st = bgm_streams[handle];
+    size_t total_frames = st.pcm_stereo.size() / 2;
+    return (st.read_cursor < total_frames) ? (int)((total_frames - st.read_cursor) / 1152u) : 0;
+}
+
+void PspAudioMixer::bgm_close_stream(int handle) {
+    if (handle > 0 && handle < MAX_BGM_STREAMS) {
+        bgm_streams[handle].active = false;
+        bgm_streams[handle].pcm_stereo.clear();
+        bgm_streams[handle].read_cursor = 0;
+    }
+}
