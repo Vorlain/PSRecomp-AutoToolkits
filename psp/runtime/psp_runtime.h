@@ -71,3 +71,5 @@ public:
 };
 // Points BaiserPortableGE at this runtime's memory and host functions. Call once, before run.
 void gfx_attach(PspRuntime& rt);
+// Ends the game at its next HLE call (BaiserPortableRenderer's window closed). Any thread.
+void gfx_quit();

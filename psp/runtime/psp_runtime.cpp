@@ -1,8 +1,12 @@
 #include "psp_runtime.h"
 #include "psprecomp/ge.h"
 #include "psprecomp/mem.h"
+#include "psprecomp/render.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <thread>
 #include <bit>
 #include <cstring>
@@ -19,18 +23,26 @@ PspRuntime::~PspRuntime() {
 uint8_t* PspRuntime::translate_ptr(uint32_t addr) {
     uint32_t phys = addr & 0x3FFFFFFFu;
     if (phys >= RAM_BASE && phys < RAM_BASE + RAM_SIZE) return ram.data() + (phys - RAM_BASE);
-    if (phys >= VRAM_BASE && phys < VRAM_BASE + VRAM_SIZE) return vram.data() + (phys - VRAM_BASE);
+    if (phys >= VRAM_BASE && phys < VRAM_BASE + VRAM_SIZE) {
+        // A raw pointer may be read or written: tell a GPU renderer (BaiserPortableRenderer) both,
+        // first, so VRAM is current for the read and the GPU drops what the write replaces.
+        psp_render_vram_access(phys, VRAM_BASE + VRAM_SIZE - phys, 0);
+        psp_render_vram_access(phys, VRAM_BASE + VRAM_SIZE - phys, 1);
+        return vram.data() + (phys - VRAM_BASE);
+    }
     if (phys >= SPAD_BASE && phys < SPAD_BASE + SPAD_SIZE) return spad.data() + (phys - SPAD_BASE);
     return nullptr;
 }
 const uint8_t* PspRuntime::translate_ptr(uint32_t addr) const { return const_cast<PspRuntime*>(this)->translate_ptr(addr); }
 
-uint8_t PspCpu::read8(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); return p ? *p : 0; }
-uint16_t PspCpu::read16(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); uint16_t v = 0; if (p) std::memcpy(&v, p, 2); return v; }
-uint32_t PspCpu::read32(uint32_t addr) const { const uint8_t* p = rt->translate_ptr(addr); uint32_t v = 0; if (p) std::memcpy(&v, p, 4); return v; }
-void PspCpu::write8(uint32_t addr, uint8_t val) { if (uint8_t* p = rt->translate_ptr(addr)) *p = val; }
-void PspCpu::write16(uint32_t addr, uint16_t val) { if (uint8_t* p = rt->translate_ptr(addr)) std::memcpy(p, &val, 2); }
-void PspCpu::write32(uint32_t addr, uint32_t val) { if (uint8_t* p = rt->translate_ptr(addr)) std::memcpy(p, &val, 4); }
+// Through BaiserPortableGE's psp_mem (the same ram/vram/spad, see gfx_attach): it reports VRAM
+// accesses to a GPU renderer, maps the VRAM mirrors and counts accesses to unmapped addresses.
+uint8_t PspCpu::read8(uint32_t addr) const { return psp_read8(addr); }
+uint16_t PspCpu::read16(uint32_t addr) const { return psp_read16(addr); }
+uint32_t PspCpu::read32(uint32_t addr) const { return psp_read32(addr); }
+void PspCpu::write8(uint32_t addr, uint8_t val) { psp_write8(addr, val); }
+void PspCpu::write16(uint32_t addr, uint16_t val) { psp_write16(addr, val); }
+void PspCpu::write32(uint32_t addr, uint32_t val) { psp_write32(addr, val); }
 
 void PspCpu::vfpu_load_q(uint32_t vt, uint32_t addr) {
     for (uint32_t i = 0; i < 4; ++i) v[(vt + i) & 127u] = std::bit_cast<float>(read32(addr + i * 4));
@@ -67,6 +79,11 @@ int PspRuntime::run(uint32_t entry_pc, uint32_t gp) {
 }
 // ---- GE and display: BaiserPortableGE --------------------------------------------------
 static PspCpu* g_gfx_cpu;                       // the CPU of the call being forwarded
+static std::atomic<uint32_t> g_buttons{0};      // from BaiserPortableRenderer's window
+static std::atomic<uint16_t> g_stick{0x8080};   // ax | ay << 8, 128 centred
+static std::atomic<bool> g_quit{false};
+
+void gfx_quit() { g_quit = true; }
 
 // Runs a game's GE signal or finish callback, as sceKernelStartThread runs a thread.
 static void gfx_call(void*, uint32_t func, uint32_t a0, uint32_t a1, uint32_t a2) {
@@ -81,19 +98,27 @@ static void gfx_call(void*, uint32_t func, uint32_t a0, uint32_t a1, uint32_t a2
 static unsigned gfx_wait_vblank(void* user) {
     auto* rt = static_cast<PspRuntime*>(user);
     rt->frame_count++;
+#ifndef PSP_USE_BPR             // BaiserPortableRenderer's window presents on its own thread
     rt->host.present_vram(rt->vram.data(), PspRuntime::VRAM_SIZE);
     if (!rt->host.pump_messages()) g_gfx_cpu->running = false;
+#endif
     static auto next = std::chrono::steady_clock::now();
     next = std::max(next + std::chrono::microseconds(16683), std::chrono::steady_clock::now());
     std::this_thread::sleep_until(next);        // 59.94 Hz
     return 1;
 }
 
+// Input from BaiserPortableRenderer's window, on its thread.
+static void gfx_ctrl(void*, uint32_t buttons, uint8_t ax, uint8_t ay) {
+    g_buttons = buttons;
+    g_stick = (uint16_t)(ax | ay << 8);
+}
+
 void gfx_attach(PspRuntime& rt) {
     psp_mem.ram     = rt.ram.data();
     psp_mem.vram    = rt.vram.data();
     psp_mem.scratch = rt.spad.data();
-    psp_gfx_host host{gfx_call, gfx_wait_vblank, nullptr, &rt};
+    psp_gfx_host host{gfx_call, gfx_wait_vblank, gfx_ctrl, &rt};
     psp_gfx_init(&host);
 }
 
@@ -115,10 +140,14 @@ static bool dispatch_gfx(const std::string& fn, PspCpu& cpu) {
     else if (fn == "sceGeEdramGetSize")        v = psp_ge_edram_get_size();
     else if (fn == "sceDisplaySetMode")        v = psp_display_set_mode(a[0], a[1], a[2]);
     else if (fn == "sceDisplaySetFrameBuf") {
+#ifdef PSP_USE_BPR
+        v = psp_display_set_frame_buf(a[0], a[1], a[2], a[3]);
+#else
         PspHostPlatform& host = cpu.rt->host;
         host.fb_addr = a[0]; host.fb_stride = (int)a[1]; host.fb_pixel_format = (int)a[2];
         v = psp_display_set_frame_buf(a[0], a[1], a[2], a[3]);
         host.present_vram(cpu.rt->vram.data(), PspRuntime::VRAM_SIZE);
+#endif
     } else if (fn == "sceDisplayWaitVblank" || fn == "sceDisplayWaitVblankStart" ||
                fn == "sceDisplayWaitVblankCB" || fn == "sceDisplayWaitVblankStartCB")
         v = psp_display_wait_vblank();
@@ -130,6 +159,8 @@ static bool dispatch_gfx(const std::string& fn, PspCpu& cpu) {
 
 void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
     const std::string& fn = imp.name;
+    // The window closed: end here, between HLE calls, so no save or file write is cut off.
+    if (g_quit) { std::fflush(nullptr); std::_Exit(0); }
     if (dispatch_gfx(fn, cpu)) return;
     if (fn == "sceKernelCreateThread") {
         int thid = next_uid++;
@@ -179,7 +210,12 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
         if (auto it = open_files.find((int)cpu.r[4]); it != open_files.end()) { if (it->second) std::fclose(it->second); open_files.erase(it); }
         cpu.r[2] = 0;
     } else if (fn == "sceCtrlReadBufferPositive" || fn == "sceCtrlPeekBufferPositive" || fn == "sceCtrlReadBufferNegative") {
+#ifdef PSP_USE_BPR
+        const uint16_t stick = g_stick;
+        PspPadState st{g_buttons, (uint8_t)stick, (uint8_t)(stick >> 8)};
+#else
         PspPadState st = host.poll_controller();
+#endif
         if (uint8_t* pad = translate_ptr(cpu.r[4])) {
             std::memset(pad, 0, 16);
             cpu.write32(cpu.r[4], frame_count * 16667u);
