@@ -5,6 +5,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # The PSP self-test builds BaiserPortableGE from its submodule; the others aren't needed here.
+      - name: Fetch the PSP GE submodule
+        run: git submodule update --init psp/external/BaiserPortableGE
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
