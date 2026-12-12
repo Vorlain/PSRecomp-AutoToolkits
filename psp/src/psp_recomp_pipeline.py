@@ -62,14 +62,14 @@ def build_project(input_path, out_dir):
     open(os.path.join(out_dir, 'CMakeLists.txt'), 'w', encoding='utf-8').write(
         'cmake_minimum_required(VERSION 3.20)\nproject(RecompiledPSP CXX)\nset(CMAKE_CXX_STANDARD 20)\n'
         'add_executable(recompiled_psp main.cpp psp_runtime.cpp psp_window.cpp psp_ge_gpu.cpp psp_audio_mixer.cpp psp_vfpu.cpp recompiled_game.cpp)\n'
-        'if(WIN32)\n  target_link_libraries(recompiled_psp PRIVATE user32 gdi32 winmm)\nendif()\n'
+        'if(WIN32)\n  target_link_libraries(recompiled_psp PRIVATE user32 gdi32 winmm mfplat mfreadwrite mfuuid ole32)\nendif()\n'
     )
     exe_path = os.path.join(out_dir, 'recompiled_psp.exe')
     cmd = ['g++', '-O2', '-std=c++20', f'-I{out_dir}',
            os.path.join(out_dir, 'main.cpp'), os.path.join(out_dir, 'psp_runtime.cpp'),
            os.path.join(out_dir, 'psp_window.cpp'), os.path.join(out_dir, 'psp_ge_gpu.cpp'),
            os.path.join(out_dir, 'psp_audio_mixer.cpp'), os.path.join(out_dir, 'psp_vfpu.cpp'), os.path.join(out_dir, 'recompiled_game.cpp'),
-           '-luser32', '-lgdi32', '-lwinmm', '-o', exe_path]
+           '-luser32', '-lgdi32', '-lwinmm', '-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lole32', '-o', exe_path]
     subprocess.run(cmd, check=True)
     print(f'[PSPRecomp] Built standalone executable: {exe_path} ({nf} funcs, {ni} HLE imports)')
     return exe_path
