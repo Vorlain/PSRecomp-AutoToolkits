@@ -1,6 +1,5 @@
 #pragma once
 #include "psp_window.h"
-#include "psp_ge_gpu.h"
 #include "psp_audio_mixer.h"
 #include <cstdint>
 #include <cstdio>
@@ -52,7 +51,6 @@ public:
     uint32_t heap_ptr = 0x08900000u, frame_count = 0;
     int next_uid = 0x100;
     PspHostPlatform host;
-    PspGeGpu gpu;
     PspAudioMixer audio;
 
     std::unordered_map<uint32_t, std::function<void(PspCpu&)>> funcs;
@@ -71,3 +69,5 @@ public:
     int run(uint32_t entry_pc, uint32_t gp);
     void dispatch_hle(const PspImportEntry& imp, PspCpu& cpu);
 };
+// Points BaiserPortableGE at this runtime's memory and host functions. Call once, before run.
+void gfx_attach(PspRuntime& rt);

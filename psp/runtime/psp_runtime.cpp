@@ -1,4 +1,9 @@
 #include "psp_runtime.h"
+#include "psprecomp/ge.h"
+#include "psprecomp/mem.h"
+#include <algorithm>
+#include <chrono>
+#include <thread>
 #include <bit>
 #include <cstring>
 #include <filesystem>
@@ -7,7 +12,6 @@ namespace fs = std::filesystem;
 
 PspRuntime::PspRuntime() : ram(RAM_SIZE, 0), vram(VRAM_SIZE, 0), spad(SPAD_SIZE, 0) {}
 PspRuntime::~PspRuntime() {
-    gpu.write_audit_report("ge_render_audit.txt");
     for (auto& [fd, fp] : open_files) if (fp) std::fclose(fp);
     host.shutdown();
 }
@@ -61,8 +65,72 @@ int PspRuntime::run(uint32_t entry_pc, uint32_t gp) {
     cpu.call(entry_pc);
     return cpu.exit_code;
 }
+// ---- GE and display: BaiserPortableGE --------------------------------------------------
+static PspCpu* g_gfx_cpu;                       // the CPU of the call being forwarded
+
+// Runs a game's GE signal or finish callback, as sceKernelStartThread runs a thread.
+static void gfx_call(void*, uint32_t func, uint32_t a0, uint32_t a1, uint32_t a2) {
+    PspCpu* caller = g_gfx_cpu;
+    PspCpu c = *caller;                         // the caller's registers stay as they were
+    c.r[4] = a0; c.r[5] = a1; c.r[6] = a2; c.r[31] = 0;
+    c.call(func);                               // its own graphics calls point g_gfx_cpu at c
+    g_gfx_cpu = caller;                         // so point it back before c goes away
+    if (!c.running) { caller->running = false; caller->exit_code = c.exit_code; }
+}
+
+static unsigned gfx_wait_vblank(void* user) {
+    auto* rt = static_cast<PspRuntime*>(user);
+    rt->frame_count++;
+    rt->host.present_vram(rt->vram.data(), PspRuntime::VRAM_SIZE);
+    if (!rt->host.pump_messages()) g_gfx_cpu->running = false;
+    static auto next = std::chrono::steady_clock::now();
+    next = std::max(next + std::chrono::microseconds(16683), std::chrono::steady_clock::now());
+    std::this_thread::sleep_until(next);        // 59.94 Hz
+    return 1;
+}
+
+void gfx_attach(PspRuntime& rt) {
+    psp_mem.ram     = rt.ram.data();
+    psp_mem.vram    = rt.vram.data();
+    psp_mem.scratch = rt.spad.data();
+    psp_gfx_host host{gfx_call, gfx_wait_vblank, nullptr, &rt};
+    psp_gfx_init(&host);
+}
+
+// Every sceGe and sceDisplay call the library implements; false for any other name.
+static bool dispatch_gfx(const std::string& fn, PspCpu& cpu) {
+    const uint32_t* a = &cpu.r[4];
+    uint32_t v;
+    g_gfx_cpu = &cpu;
+    if      (fn == "sceGeListEnQueue")         v = psp_ge_list_enqueue(a[0], a[1], (int32_t)a[2], a[3]);
+    else if (fn == "sceGeListEnQueueHead")     v = psp_ge_list_enqueue_head(a[0], a[1], (int32_t)a[2], a[3]);
+    else if (fn == "sceGeListUpdateStallAddr") v = psp_ge_list_update_stall_addr(a[0], a[1]);
+    else if (fn == "sceGeListSync")            v = psp_ge_list_sync(a[0], a[1]);
+    else if (fn == "sceGeDrawSync")            v = psp_ge_draw_sync(a[0]);
+    else if (fn == "sceGeBreak")               v = psp_ge_break(a[0], a[1]);
+    else if (fn == "sceGeContinue")            v = psp_ge_continue();
+    else if (fn == "sceGeSetCallback")         v = psp_ge_set_callback(a[0]);
+    else if (fn == "sceGeUnsetCallback")       v = psp_ge_unset_callback(a[0]);
+    else if (fn == "sceGeEdramGetAddr")        v = psp_ge_edram_get_addr();
+    else if (fn == "sceGeEdramGetSize")        v = psp_ge_edram_get_size();
+    else if (fn == "sceDisplaySetMode")        v = psp_display_set_mode(a[0], a[1], a[2]);
+    else if (fn == "sceDisplaySetFrameBuf") {
+        PspHostPlatform& host = cpu.rt->host;
+        host.fb_addr = a[0]; host.fb_stride = (int)a[1]; host.fb_pixel_format = (int)a[2];
+        v = psp_display_set_frame_buf(a[0], a[1], a[2], a[3]);
+        host.present_vram(cpu.rt->vram.data(), PspRuntime::VRAM_SIZE);
+    } else if (fn == "sceDisplayWaitVblank" || fn == "sceDisplayWaitVblankStart" ||
+               fn == "sceDisplayWaitVblankCB" || fn == "sceDisplayWaitVblankStartCB")
+        v = psp_display_wait_vblank();
+    else return false;
+    cpu.r[2] = v;
+    psp_ge_callbacks();         // no interrupts here: deliver the GE's callbacks after each call
+    return true;
+}
+
 void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
     const std::string& fn = imp.name;
+    if (dispatch_gfx(fn, cpu)) return;
     if (fn == "sceKernelCreateThread") {
         int thid = next_uid++;
         threads[thid] = PspThreadEntry{cpu.r[5], cpu.r[7], "psp_thread"};
@@ -109,21 +177,6 @@ void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
         } else cpu.r[2] = 0x80010009u;
     } else if (fn == "sceIoClose") {
         if (auto it = open_files.find((int)cpu.r[4]); it != open_files.end()) { if (it->second) std::fclose(it->second); open_files.erase(it); }
-        cpu.r[2] = 0;
-    } else if (fn == "sceGeEdramGetAddr") { cpu.r[2] = VRAM_BASE; }
-    else if (fn == "sceGeEdramGetSize") { cpu.r[2] = VRAM_SIZE; }
-    else if (fn == "sceGeListEnQueue" || fn == "sceGeListEnQueueHead") {
-        cpu.r[2] = (uint32_t)gpu.enqueue_list(*this, cpu.r[4], cpu.r[5], fn == "sceGeListEnQueueHead");
-    } else if (fn == "sceGeListUpdateStallAddr") {
-        gpu.execute_list(*this, 0, cpu.r[5]); cpu.r[2] = 0;
-    } else if (fn == "sceGeListSync" || fn == "sceGeDrawSync") {
-        cpu.r[2] = 0;
-    } else if (fn == "sceDisplaySetFrameBuf") {
-        host.fb_addr = cpu.r[4]; host.fb_stride = (int)cpu.r[5]; host.fb_pixel_format = (int)cpu.r[6];
-        host.present_vram(vram.data(), VRAM_SIZE); cpu.r[2] = 0;
-    } else if (fn == "sceDisplayWaitVblankStart" || fn == "sceDisplayWaitVblankStartCB") {
-        frame_count++; host.present_vram(vram.data(), VRAM_SIZE);
-        if (!host.pump_messages()) cpu.running = false;
         cpu.r[2] = 0;
     } else if (fn == "sceCtrlReadBufferPositive" || fn == "sceCtrlPeekBufferPositive" || fn == "sceCtrlReadBufferNegative") {
         PspPadState st = host.poll_controller();
