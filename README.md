@@ -34,6 +34,16 @@ python ps2/tools/ps2_kit.py --help
 
 ---
 
+
+---
+
+## Auto Fault Logger
+
+Automated crash, exception, and runtime fault-logging utility for static recompilation builds:
+* Captures unhandled exceptions, register dumps, call stacks, and memory/PC fault addresses during native execution.
+* Generates structured diagnostic logs to streamline debugging recompilation boot loops and runtime traps.
+---
+
 ## Requirements
 
 * **Python 3.10+**
@@ -44,3 +54,4 @@ python ps2/tools/ps2_kit.py --help
 ## Legal & Disclaimer
 
 This repository contains clean-room analysis, extraction, and static recompilation tooling only. **No copyrighted game files, BIOS dumps, firmware images, or decryption keys are included.** Users must supply legally obtained backups from media they own.
+
