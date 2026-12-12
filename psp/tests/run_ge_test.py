@@ -74,11 +74,12 @@ def make_ge_test_elf(path):
     open(path, 'wb').write((ehdr + phdr).ljust(0x80, b'\x00') + body)
 
 if __name__ == '__main__':
-    out = os.path.join(os.path.dirname(__file__), '..', 'build', 'ge_test')
+    bpr = '--bpr' in sys.argv[1:]   # BaiserPortableRenderer: the GPU draws, VRAM is copied back for the read
+    out = os.path.join(os.path.dirname(__file__), '..', 'build', 'ge_test_bpr' if bpr else 'ge_test')
     os.makedirs(out, exist_ok=True)
     elf = os.path.join(out, 'ge_test.elf')
     make_ge_test_elf(elf)
-    exe = build_project(elf, out)
+    exe = build_project(elf, out, bpr=bpr)
     res = subprocess.run([exe, '--headless'], cwd=out)
     got = res.returncode & 0xFFFFFFFF
     assert got == EXPECTED, f'Expected 0x{EXPECTED:08X} (callback token + arg << 24 | pixel), got 0x{got:08X}'

@@ -4,3 +4,6 @@
 [submodule "psp/external/BaiserPortableGE"]
 	path = psp/external/BaiserPortableGE
 	url = https://github.com/vVKamiVv/BaiserPortableGE.git
+[submodule "psp/external/BaiserPortableRenderer"]
+	path = psp/external/BaiserPortableRenderer
+	url = https://github.com/vVKamiVv/BaiserPortableRenderer.git
