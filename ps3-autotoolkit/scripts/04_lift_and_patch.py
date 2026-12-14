@@ -238,8 +238,15 @@ def main():
             ext_funcs = json.loads(ext_json.read_text(encoding="utf-8"))
             known = {f["start"] for f in funcs}
             for ef in ext_funcs:
-                if ef.get("start") not in known:
-                    funcs.append(ef)
+                # find_functions.py writes addresses as hex strings ("0x00010100"); the CFG pass
+                # uses ints. Compare and sort them as ints (ppu_lifter.py reads either).
+                try:
+                    start, end = int(str(ef["start"]), 0), int(str(ef["end"]), 0)
+                except (KeyError, ValueError):
+                    continue
+                if start not in known:
+                    funcs.append({**ef, "start": start, "end": end})
+                    known.add(start)
             funcs.sort(key=lambda f: f["start"])
 
     funcs_json.write_text(json.dumps(funcs, indent=2), encoding="utf-8")
