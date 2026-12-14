@@ -22,7 +22,7 @@ python psp/src/psp_recomp_pipeline.py path/to/game.cso build/my_psp_game
 # Build & run PS2 virtual hardware & controller test suite
 cmake -S ps2/ps2_cpp -B build/ps2 && cmake --build build/ps2
 
-# Launch PS3 Auto-Toolkit Desktop GUI (Windows)
+# Launch PS3 Auto-Toolkit Desktop GUI (Windows; on Linux or macOS: sh ps3-autotoolkit/Launch_PS3_Toolkit.sh)
 ps3-autotoolkit\Launch_PS3_Toolkit.bat
 
 # Recompile a user-supplied PS3 PKG, ISO, PS3_GAME folder, or decrypted ELF via CLI
