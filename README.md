@@ -16,9 +16,29 @@ A unified C++20 and Python static recompilation and binary re-linking monorepo c
 
 ## Quick Start
 
-1. Double-click **`Launch_RecompStudio.bat`** (or run `python recomp_studio.py`).
+1. Double-click **`Launch_RecompStudio.bat`** (Windows), or run `./launch_recomp_studio.sh` (Linux) or `Launch_RecompStudio.command` (macOS). With no arguments, `recomp_studio.py` opens its window (Python with Tkinter).
 2. Select any PlayStation game image, package, or executable—**RecompStudio** automatically detects the console generation and runs the matching pipeline.
 3. Enable **Auto-Build CMake** to generate a standalone native C++20 executable.
+
+## Which Route to Take
+
+There are two ways in. **RecompStudio** (`recomp_studio.py`) takes a game file or folder, guesses the console and runs that console's toolkit. Each console's **own toolkit** can also be run directly; the ones that take `-i`/`-o` list their options with `--help`.
+
+RecompStudio guesses the console from a title ID in the name (for example `BLUS12345` for PS3), then from the folder's contents (`PS3_GAME`, `sce_sys/param.sfo`, `PSP_GAME`, `SYSTEM.CNF`), then from the file's first bytes. When nothing matches it picks PS3. Pick the console yourself with `--console` on the command line or the drop-down in the window.
+
+| Console | Through RecompStudio | Own toolkit (command line) | Own window | Input |
+| :--- | :--- | :--- | :--- | :--- |
+| PS1 (PSX) | Yes | `python psx-autotoolkit/psx_autotoolkit.py -i GAME -o OUT` | `psx-autotoolkit/Launch_PSX_Toolkit.bat` | PS-X `.exe`, `.bin`, `.cue` or `.iso` |
+| PSP | Not yet: it looks for `psp/psp_autotoolkit.py`, which does not exist | `python psp/src/psp_recomp_pipeline.py GAME OUT` | `psp/Launch_PSP_Toolkit.bat` | `.cso`, `.iso` or decrypted `.elf` |
+| PS Vita | Yes | `python psvita-autotoolkit/psvita_autotoolkit.py -i GAME -o OUT` | `psvita-autotoolkit/Launch_PSVita_Toolkit.bat` | `.vpk`, decrypted game folder or `eboot.bin` |
+| PS2 | Not yet: it looks for `ps2/ps2_autotoolkit.py`, which does not exist | `python ps2/tools/auto_recomp_engine.py PROJECT` | `ps2/Launch_PS2Recomp.bat` | a PS2 recompilation project folder (see `ps2/README.md`) |
+| PS3 | Yes | `python ps3-autotoolkit/ps3_autotoolkit.py -i GAME -o OUT` | `ps3-autotoolkit/Launch_PS3_Toolkit.bat` | `PS3_GAME` folder, `.iso`, `.pkg` or `EBOOT.BIN` |
+| PS4 | Yes | `python ps4-autotoolkit/ps4_autotoolkit.py -i GAME -o OUT` | `ps4-autotoolkit/Launch_PS4_Toolkit.bat` | `.pkg`, unpacked folder or `eboot.bin` |
+| PS5 | Yes | `python ps5-autotoolkit/ps5_autotoolkit.py -i GAME -o OUT` | `ps5-autotoolkit/Launch_PS5_Toolkit.bat` | `.pkg`, unpacked folder or `eboot.bin` |
+
+Each route writes a C++ project into `OUT`. On the `-i`/`-o` toolkits, `--build` (RecompStudio's **Auto-Build CMake** box) also configures and builds it with CMake. You supply the game files yourself; nothing from Sony is included. Per-console details: [`ps2/README.md`](ps2/README.md), [`ps3-autotoolkit/README.md`](ps3-autotoolkit/README.md).
+
+The toolkits are Python and also run on Linux and macOS. The `.bat` launchers are for Windows; run the same `python` command elsewhere.
 
 ## Netplay Across PSP, PS Vita, PS3, PS4 & PS5 (`common/recomp_netplay.hpp`)
 * **PSP & PS Vita (`sceNetAdhoc*`):** Non-blocking 802.11 Ad-Hoc WLAN frame tunneling over UDP (`ports 3658 / 3659`).
