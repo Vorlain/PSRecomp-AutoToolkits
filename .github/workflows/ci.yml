@@ -13,13 +13,7 @@ jobs:
           python-version: '3.11'
 
       - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio + Profiler)
-        run: |
-          python -m py_compile recomp_studio.py common/recomp_profiler.py
-          python -m py_compile psx-autotoolkit/psx_autotoolkit.py psx-autotoolkit/scripts/*.py
-          python -m py_compile psvita-autotoolkit/psvita_autotoolkit.py psvita-autotoolkit/scripts/*.py
-          python -m py_compile ps3-autotoolkit/ps3_autotoolkit.py ps3-autotoolkit/scripts/*.py
-          python -m py_compile ps4-autotoolkit/ps4_autotoolkit.py ps4-autotoolkit/scripts/*.py
-          python -m py_compile ps5-autotoolkit/ps5_autotoolkit.py ps5-autotoolkit/scripts/*.py
+        run: python -m compileall -q .
 
       - name: Cross-Platform End-to-End Build Test (PSX, PS Vita, PS4, PS5)
         run: |
