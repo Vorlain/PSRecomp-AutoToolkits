@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -39,7 +40,12 @@ def main():
 
     # The zip is the Windows x64 build, so it takes run_online.bat; run_online.sh starts a
     # binary without .exe, which this step does not package.
-    for cfg in ("config.toml", "recomp_manifest.json", "run_online.bat"):
+    # run_online.bat belongs to --online psnr, which adds a [network] section to config.toml.
+    # 05_scaffold_build.py writes config.toml afresh on every run, so after a run without
+    # --online the section is gone while an earlier run's launcher is still in the folder.
+    config = proj / "config.toml"
+    online = config.exists() and re.search(r"^\s*\[network\]", config.read_text(encoding="utf-8"), re.M)
+    for cfg in ("config.toml", "recomp_manifest.json") + (("run_online.bat",) if online else ()):
         if (proj / cfg).exists():
             shutil.copy2(proj / cfg, stage / cfg)
 
