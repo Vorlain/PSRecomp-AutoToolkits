@@ -23,14 +23,19 @@ def main():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
 
-    # Copy build executables if present
-    build_rel = proj / "build" / "Release"
-    if build_rel.exists():
-        for exe in build_rel.glob("*.exe"):
-            shutil.copy2(exe, stage / exe.name)
-    else:
-        for exe in (proj / "build").rglob("*.exe"):
-            shutil.copy2(exe, stage / exe.name)
+    # Copy the game executable if it was built: the one recomp_manifest.json names. A
+    # plain *.exe search also finds the probe programs CMake compiles under CMakeFiles/.
+    manifest_file = proj / "recomp_manifest.json"
+    exe_name = json.loads(manifest_file.read_text(encoding="utf-8")).get("executable", "") if manifest_file.exists() else ""
+    build_dir = proj / "build"
+    built = []
+    if exe_name and build_dir.exists():
+        built = sorted((p for p in build_dir.rglob(exe_name) if "CMakeFiles" not in p.relative_to(build_dir).parts),
+                       key=lambda p: len(p.parts))
+    if built:
+        shutil.copy2(built[0], stage / exe_name)
+    elif build_dir.exists():
+        print(f"[WARN] {exe_name or 'the executable'} not found under build/; the zip holds no executable.")
 
     # The zip is the Windows x64 build, so it takes run_online.bat; run_online.sh starts a
     # binary without .exe, which this step does not package.

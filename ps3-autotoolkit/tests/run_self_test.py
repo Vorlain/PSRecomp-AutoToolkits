@@ -169,6 +169,20 @@ def main():
     assert (out_proj / "src" / "lv2_syscall_stubs.cpp").exists(), "Missing LV2 syscall stubs"
     assert (out_proj / "dist" / "TEST99999_Windows_x64.zip").exists(), "Missing packaged release zip"
 
+    # Packaging takes the executable recomp_manifest.json names, not the probe programs
+    # CMake compiles under build/CMakeFiles/.
+    exe_name = json.loads((out_proj / "recomp_manifest.json").read_text(encoding="utf-8"))["executable"]
+    probe = out_proj / "build" / "CMakeFiles" / "4.0.0" / "CompilerIdCXX" / "CompilerIdCXX.exe"
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_bytes(b"probe")
+    (out_proj / "build" / exe_name).write_bytes(b"game")
+    res = subprocess.run([sys.executable, str(ROOT / "scripts" / "11_package_release.py"), "--project", str(out_proj)])
+    assert res.returncode == 0, "11_package_release.py failed"
+    import zipfile
+    names = zipfile.ZipFile(out_proj / "dist" / "TEST99999_Windows_x64.zip").namelist()
+    assert exe_name in names and not any(n.startswith("CompilerId") for n in names), f"release zip executables: {names}"
+    shutil.rmtree(out_proj / "build")
+
     spu_manifest = json.loads((out_proj / "work" / "spu_manifest.json").read_text(encoding="utf-8"))
     assert len(spu_manifest) == 1, f"Expected 1 carved SPU ELF, found {len(spu_manifest)}"
 
