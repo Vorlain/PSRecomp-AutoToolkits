@@ -52,6 +52,20 @@ python ps3-autotoolkit/ps3_autotoolkit.py `
 - **PPU `.opd` Discovery & Scaffolding (`04_lift_and_patch.py`, `05_scaffold_build.py`)**: Extracts Official Procedure Descriptors (`functions.json`), invokes `ppu_lifter.py`, and generates `CMakeLists.txt`, `config.toml`, `ps3_input.hpp`/`.cpp` (native DualSense, DualShock 3/4 HID, XInput & KBM), `recomp_manifest.json`, and GitHub Actions CI.
 - **PSARC Unpacker & Public Tree Sanitizer (`07_unpack_psarc.py`, `06_sanitize_tree.py`)**: Unpacks `.psarc` archives on demand (`--extract-assets`) and purges staging binaries (`--clean-public`) before pushing generated projects to GitHub.
 
+## PS3 Online Play through re-psn (`--online psnr`)
+
+The ps3recomp runtime (`ps3-autotoolkit/runtime`) answers a title's NP calls (sign-in, Matching2 rooms, signaling) through a [re-psn](https://github.com/undecuple/re-psn) server when it is started with `PS3_NET_ONLINE` and `PSNR_SERVER` set. `--online psnr` sets that up in the generated project:
+
+```powershell
+python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out build/my_ps3_game `
+  --online psnr --psnr-server psnr.example.org:36100 --online-id Player_1
+```
+
+- **`13_np_online.py`**: Adds a `[network]` section to `config.toml`, and writes `run_online.bat` and `run_online.sh`, which set `PS3_NET_ONLINE=1`, `PSNR_SERVER` and (if given) `PS3_NP_ONLINE_ID`, then start the executable. `--package-release` puts both launchers in the zip. `work/np_online.json` lists the title's `cellNp`/`sceNp` imports.
+- A `PSNR_SERVER` or `PS3_NP_ONLINE_ID` already in the environment wins over the values written by the step, so the re-psn desktop app (or any launcher) can pick the server at start. Without `--psnr-server`, the launchers require `PSNR_SERVER` to be set.
+- `--psnr-server` takes `host` or `host:port` (port 36100 when left out). `--online-id` takes 3-16 letters, digits, `-` or `_`.
+- The default is `--online off`, which writes nothing. No game code is patched.
+
 ## Automated PS2 GS Render Audit & Diagnostics
 
 The PS2 toolkit includes a built-in, zero-overhead GS diagnostic scanner (`ps2/ps2_cpp/include/ps2_render_audit.hpp`) and automated test runner (`ps2/tools/auto_render_audit.ps1`) to isolate rendering issues in recompiled games:

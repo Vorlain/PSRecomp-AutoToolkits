@@ -32,7 +32,7 @@ def main():
         for exe in (proj / "build").rglob("*.exe"):
             shutil.copy2(exe, stage / exe.name)
 
-    for cfg in ("config.toml", "recomp_manifest.json"):
+    for cfg in ("config.toml", "recomp_manifest.json", "run_online.bat", "run_online.sh"):
         if (proj / cfg).exists():
             shutil.copy2(proj / cfg, stage / cfg)
 

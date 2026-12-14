@@ -27,7 +27,10 @@ def main():
     parser.add_argument("--update-nids", action="store_true", help="Refresh NID database from RPCS3 before scanning")
     parser.add_argument("--runtime", default=str(ROOT / "runtime"), help="Path to ps3recomp runtime SDK")
     parser.add_argument("--skip-spu", action="store_true", help="Skip embedded SPU binary carving")
-    parser.add_argument("--enable-rpcn", action="store_true", default=True, help="Hook cellNp/sceNp NIDs to RPCN matchmaking")
+    parser.add_argument("--enable-rpcn", action=argparse.BooleanOptionalAction, default=True, help="Hook cellNp/sceNp NIDs to RPCN matchmaking (--no-enable-rpcn to skip)")
+    parser.add_argument("--online", choices=["off", "psnr"], default="off", help="Online play: psnr writes re-psn settings and run_online launchers (13_np_online.py)")
+    parser.add_argument("--psnr-server", default="", help="re-psn server for --online psnr, host or host:port (default: PSNR_SERVER at run time)")
+    parser.add_argument("--online-id", default="", help="Online ID for --online psnr, 3-16 letters, digits, - or _ (optional)")
     parser.add_argument("--spu-threads", type=int, default=6, help="Host SPU worker thread count")
     parser.add_argument("--build", action="store_true", help="Run CMake configure & build after scaffolding")
     parser.add_argument("--package-release", action="store_true", help="Package compiled output into dist/<TITLE_ID>_Windows_x64.zip")
@@ -71,6 +74,9 @@ def main():
     if args.build:
         scaffold_args.append("--build")
     run_step("05_scaffold_build.py", scaffold_args)
+
+    if args.online == "psnr":
+        run_step("13_np_online.py", ["--project", str(out_dir), "--server", args.psnr_server, "--online-id", args.online_id])
 
     if args.package_release:
         run_step("11_package_release.py", ["--project", str(out_dir)])
