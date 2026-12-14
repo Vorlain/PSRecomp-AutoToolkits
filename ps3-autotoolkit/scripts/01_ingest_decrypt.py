@@ -256,9 +256,10 @@ def main():
         elif ext == ".ELF":
             shutil.copy2(src, work_elf / src.name)
         elif ext == ".ISO":
-            extractor = find_tool(["7z.exe", "nanazipc.exe"])
+            # Windows: 7-Zip or NanaZip; Linux and macOS: p7zip or 7-Zip's own 7zz.
+            extractor = find_tool(["7z.exe", "nanazipc.exe", "7z", "7zz", "7za"])
             if not extractor:
-                print("[ERROR] Neither NanaZip (nanazipc.exe) nor 7z.exe was found.")
+                print("[ERROR] No 7-Zip found (7z.exe or nanazipc.exe on Windows; 7z, 7zz or 7za elsewhere).")
                 sys.exit(1)
             iso_stage = out / "work" / "iso_extract"
             iso_stage.mkdir(parents=True, exist_ok=True)
