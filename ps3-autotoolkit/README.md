@@ -1,58 +1,78 @@
-# PSRecomp Auto-Toolkits (v1.1.2)
+# PS3 Auto-Toolkit (`ps3-autotoolkit/`)
 
-Automated PlayStation 2 (Emotion Engine MIPS R5900 + VU0/VU1 + GS), PlayStation Portable (Allegrex MIPS32 + COP1 FPU + VFPU), and PlayStation 3 (Cell Broadband Engine PPU/SPU + RSX) static recompilation toolkits with clean-room C++20 virtual hardware runtimes.
-
-## Included Toolkits
-- **`ps2-autotoolkit/` (`PS2Recomp-AutoToolkit`)**: Automated PS2 ELF/ISO static recompiler, Emotion Engine & VU0/VU1 lifter, GS OpenGL hardware renderer, IOP filesystem/memory card/WinSock2 networking runtime, and CMake build system.
-- **`psp-autotoolkit/` (`PSPRecomp-AutoToolkit`)**: Automated PSP `.cso`/`.iso`/`.elf` one-command static recompiler, `46,025+` named Sony NID resolver (`psp-autotoolkit/data/nid_db.json`), Allegrex MIPS32/FPU/VFPU lifter, and Win32 VRAM/audio runtime.
-- **`ps3-autotoolkit/` (`PS3Recomp-AutoToolkit`)** *(New in v1.1.2)*: Automated PS3 `.pkg`/`.iso`/`PS3_GAME`/`EBOOT.BIN` ingestion, Title Updates & DLC/`.rap` license sync, `SELF`/`SPRX` decryption (`scetool`), `1,573+` named PRX/NID resolver & HLE stub generator (`ps3-autotoolkit/databases/nids.json`), embedded Cell SPU ELF carver & registry, PPU `.opd` function discovery, `.psarc` asset unpacker, CMake/RecompLauncher scaffolding, and desktop GUI (`Launch_PS3_Toolkit.bat`).
-- **`ps4/` (`PS4Recomp-AutoToolkit`)** — **Coming Soon**: Planned PKG/SELF/SPRX ingestion, x86-64 module/NID resolution, and shader/runtime scaffolding.
-
-## Native PlayStation Controller Support (All PS2, PSP & PS3 Games)
-All runtimes include built-in plug-and-play USB and Bluetooth HID support for **DualSense (PS5), DualShock 4, DualShock 3, and generic PlayStation controllers**, plus automatic **XInput** and **Keyboard & Mouse (KBM)** fallback across all recompiled **PS2, PSP, and PS3 games** (`ps3_input.hpp` / `ps3_input.cpp` in PS3 projects).
-
-## Quick Start
-```bash
-# Run PSP automated end-to-end recompilation self-test
-python psp-autotoolkit/tests/run_self_test.py
-
-# Recompile a user-supplied PSP CSO, ISO, or decrypted ELF
-python psp-autotoolkit/src/psp_recomp_pipeline.py path/to/game.cso build/my_psp_game
-
-# Build & run PS2 virtual hardware & controller test suite
-cmake -S ps2-autotoolkit/ps2_cpp -B build/ps2 && cmake --build build/ps2
-
-# Launch PS3 Auto-Toolkit Desktop GUI (Windows; on Linux or macOS: sh ps3-autotoolkit/Launch_PS3_Toolkit.sh)
-ps3-autotoolkit\Launch_PS3_Toolkit.bat
-
-# Recompile a user-supplied PS3 PKG, ISO, PS3_GAME folder, or decrypted ELF via CLI
-python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out build/my_ps3_game
-```
-
-## Legal & Clean-Room Notice
-This repository contains **no copyrighted Sony firmware, BIOS, keys, or game assets**. Users must supply their own legally obtained software and decryption keys.
-
-## PS3 Auto-Toolkit (`ps3-autotoolkit/`) Pipeline & Features
+A Python pipeline that takes a PS3 game you own (a `.pkg`, an `.iso`, a `PS3_GAME` folder or an `EBOOT.BIN`) and sets up a C++ project for porting it by static recompilation with [ps3recomp](https://github.com/sp00nznet/ps3recomp). It gathers what a port needs from the game: its imports, system calls, SPU programs, shaders and PPU functions. It then runs ps3recomp's PPU lifter and writes a CMake project around the result.
 
 ![PS3 Auto-Toolkit window (Launch_PS3_Toolkit.bat): inputs, update, DLC, RAP folder, runtime path and pipeline options](../docs/images/ps3_toolkit.png)
-The PS3 toolkit automates end-to-end static recompilation project setup for Cell Broadband Engine titles:
 
-```powershell
-# Full PS3 pipeline with Title Update, DLC packages, .rap licenses, and PSARC asset extraction
-python ps3-autotoolkit/ps3_autotoolkit.py `
-  --input "path/to/BaseGame.pkg" `
-  --update "path/to/Patch_1.01.pkg" `
-  --dlc "path/to/DLC_Folder" `
-  --rap "path/to/exdata_raps" `
-  --extract-assets `
-  --out "build/my_ps3_game"
+## What it does today, and what it does not
+
+The toolkit is a starting point for a port, not a finished one. Each stage below is a separate milestone; the later ones need work on the generated project.
+
+| Stage | Status |
+| :--- | :--- |
+| Read the game: metadata, imports, LV2 syscalls, SPU programs, RSX shader microcode, trophies | Done by the pipeline; checked by the self-test on a synthetic EBOOT |
+| Lift PPU code to C with ps3recomp's `ppu_lifter.py` | Done when the runtime submodule is present; without it, a fallback writes **empty** function bodies (a dispatch table only) |
+| A CMake project around the lifted code | Written; `--build` configures and builds it and stops on any failure |
+| Run game code | **Not yet.** The generated `main()` sets up input, audio and the function table, then exits without entering the game. Linking the generated project with the ps3recomp runtime and calling the game's entry point is the next step of a port |
+| RSX shaders | The microcode is carved and listed, as comments, inside a generic pass-through shader (position transform; texture times vertex colour), compiled to SPIR-V when `glslangValidator` is installed. The game's shader logic is not translated |
+| Online play | `--online psnr` writes the settings and launchers the ps3recomp runtime reads to reach a [re-psn](https://github.com/undecuple/re-psn) server (below). Whether a given game plays online depends on that game reaching its online code |
+
+A green self-test means the pipeline ran end to end on synthetic input. It does not mean that a game builds, boots or plays.
+
+## How it relates to ps3recomp
+
+[ps3recomp](https://github.com/sp00nznet/ps3recomp) is the recompiler and runtime: the PPU lifter, the HLE modules for the PS3 system libraries, and the LV2 kernel layer. This toolkit is built around it and adds the steps before and after:
+
+- reading a game in the forms it ships in (PKG, ISO, game folder, title updates, DLC) and staging its executable;
+- scanning it for what a port must cover (NID imports, syscalls, SPU images, RSX shaders, trophies, PSARC archives) and writing those reports to `work/`;
+- finding PPU functions and driving ps3recomp's lifter with them and with the import list;
+- generating the CMake project, input/audio/RSX-audit sources, CI workflow and launcher manifest;
+- online settings for re-psn, release packaging, and a window for all of it.
+
+### Pinned version
+
+`ps3-autotoolkit/runtime` is a git submodule pinned to ps3recomp commit [`e85647a3`](https://github.com/sp00nznet/ps3recomp/commit/e85647a33ce5f9391788f0e3f52ab395a7fe6a89) (2026-11-22). The toolkit reads its file formats and tools at that commit: `tools/ppu_lifter.py`, `tools/gen_imports.py`, `tools/elf_parser.py` and `runtime/syscalls/lv2_syscall_table.h`. Fetch it with:
+
+```sh
+git submodule update --init --depth 1 ps3-autotoolkit/runtime
 ```
 
-- **PKG / ISO / Update / DLC & `.rap` Ingestion (`01_ingest_decrypt.py`)**: Streams retail/debug `.pkg` files and `.iso` images, parses `PARAM.SFO`, auto-syncs `.rap` licenses to `keys/raps/`, applies title updates over base binaries, catalogs DLC `.edat`/`.sdat` packages, and decrypts `SELF`/`SPRX` files via user-supplied `scetool.exe`.
-- **PRX / NID Resolver & HLE Stubs (`02_prx_nid_scan.py`)**: Reads the import tables of 64-bit big-endian PS3 ELFs (through `PT_PROC_PRX_PARAM`), names them from `databases/nids.json` (`1,573+` RPCS3-synced entries), emits `src/hle_stubs.cpp`, and writes `work/EBOOT.imports.json`, the import list with stub addresses that `ppu_lifter.py --hle-stubs` reads.
-- **Cell SPU Carver & Registry (`03_spu_carver.py`)**: Scans binaries for embedded `EM_SPU` ELF images (`spu_<sha>.elf`) and generates `src/spu_registry.cpp`.
-- **PPU `.opd` Discovery & Scaffolding (`04_lift_and_patch.py`, `05_scaffold_build.py`)**: Extracts Official Procedure Descriptors (`functions.json`), invokes `ppu_lifter.py`, and generates `CMakeLists.txt`, `config.toml`, `ps3_input.hpp`/`.cpp` (native DualSense, DualShock 3/4 HID, XInput & KBM), `recomp_manifest.json`, and GitHub Actions CI.
-- **PSARC Unpacker & Public Tree Sanitizer (`07_unpack_psarc.py`, `06_sanitize_tree.py`)**: Unpacks `.psarc` archives on demand (`--extract-assets`) and purges staging binaries (`--clean-public`) before pushing generated projects to GitHub.
+To use a newer ps3recomp, move the pin (`git -C ps3-autotoolkit/runtime checkout <commit>`, then commit the submodule change). Run the self-test before you commit. A source ZIP from GitHub does not include the submodule.
+
+## Quick start
+
+```sh
+# The self-test: builds a synthetic EBOOT and runs the whole pipeline on it. No game needed.
+python ps3-autotoolkit/tests/run_self_test.py
+
+# The window (Windows: Launch_PS3_Toolkit.bat)
+sh ps3-autotoolkit/Launch_PS3_Toolkit.sh
+
+# A game you own, from the command line
+python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out out_ps3/my_game
+```
+
+Common options (see `--help` for all): `--update`, `--dlc` and `--rap` add title updates, DLC and licences; `--extract-assets` unpacks PSARC archives; `--build` builds the project; `--package-release` writes `dist/<TITLE_ID>_Windows_x64.zip`; `--online psnr` sets up online play.
+
+## The steps
+
+`ps3_autotoolkit.py` runs these in order and stops at the first that fails:
+
+| Step | Writes |
+| :--- | :--- |
+| `01_ingest_decrypt.py` | Reads the input, applies updates, lists DLC, syncs `.rap` files and stages the executable as `work/elf/EBOOT.elf`. The toolkit includes no decryption tools or keys; give it your own decrypted program |
+| `10_trophy_trp_extract.py` | Trophy files |
+| `07_unpack_psarc.py` | PSARC contents (with `--extract-assets`) |
+| `02_prx_nid_scan.py` | The import table: `work/prx_imports.json`, `work/EBOOT.imports.json` (for the lifter) and `src/hle_stubs.cpp`, with names from `databases/nids.json` |
+| `08_lv2_syscall_scan.py` | The LV2 syscalls the code makes: `work/lv2_syscalls.json`, `src/lv2_syscall_stubs.cpp` |
+| `03_spu_carver.py` | Embedded SPU ELF images: `work/spu/`, `src/spu_registry.cpp` (skip with `--skip-spu`) |
+| `09_rsx_shader_scan.py` | RSX shader microcode, disassembled (see the table above) |
+| `04_lift_and_patch.py` | PPU functions (`work/functions.json`) and the lifted code in `src/recomp/` |
+| `12_rpcn_netcode_patch.py` | `src/ps3_rpcn_netcode.hpp` (a placeholder: it does not connect to RPCN) and an SPU thread pool header (skip with `--no-enable-rpcn`) |
+| `05_scaffold_build.py` | `CMakeLists.txt`, `config.toml`, input, audio and audit sources, `recomp_manifest.json`, a CI workflow; with `--build`, the build |
+| `13_np_online.py` | Online settings and launchers (with `--online psnr`) |
+| `11_package_release.py` | The release zip (with `--package-release`) |
+| `06_sanitize_tree.py` | Removes `work/` and local files from the project (with `--clean-public`) |
 
 ## PS3 Online Play through re-psn (`--online psnr`)
 
@@ -68,15 +88,6 @@ python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out build/m
 - `--psnr-server` takes `host` or `host:port` (port 36100 when left out). `--online-id` takes 3-16 letters, digits, `-` or `_`.
 - The default is `--online off`, which writes nothing. No game code is patched.
 
-## Automated PS2 GS Render Audit & Diagnostics
+## Legal
 
-The PS2 toolkit includes a built-in, zero-overhead GS diagnostic scanner (`ps2-autotoolkit/ps2_cpp/include/ps2_render_audit.hpp`) and automated test runner (`ps2-autotoolkit/tools/auto_render_audit.ps1`) to isolate rendering issues in recompiled games:
-
-```powershell
-# Run a 50-second automated capture and generate render_audit.txt
-powershell -ExecutionPolicy Bypass -File ps2-autotoolkit/tools/auto_render_audit.ps1 -ExePath path/to/recompiled_game.exe -TimeoutSec 50
-```
-
-- **Flicker & Swap Detection**: Flags mid-frame or clear-only `SwapBuffers` triggers (`DISPFB1`, `DISPFB2`, `CSR`).
-- **Frustum & Saturation-Rail Audit**: Identifies off-screen or 16-bit guard-band saturated vertices per `PRIM` opcode.
-- **Color, Alpha & Texture Checks**: Detects zero-RGB texture modulation (`RGB=0,0,0` with `TME=1`) and unpopulated VRAM blocks.
+This toolkit contains no Sony firmware, keys or game files. Use it only with games you own and are entitled to use, and keep game files, keys and decrypted binaries out of issues and commits.

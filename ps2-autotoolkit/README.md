@@ -10,3 +10,16 @@ Automated static recompilation, call-graph tracing, `.ctors` constructor extract
 
 ## Legal Notice
 Contains **zero copyrighted BIOS files, game ISOs, or game assets**. Users must supply their own legally dumped PS2 ELF binaries.
+
+## Automated PS2 GS Render Audit & Diagnostics
+
+The PS2 toolkit includes a built-in, zero-overhead GS diagnostic scanner (`ps2_cpp/include/ps2_render_audit.hpp`) and automated test runner (`tools/auto_render_audit.ps1`) to isolate rendering issues in recompiled games:
+
+```powershell
+# Run a 50-second automated capture and generate render_audit.txt
+powershell -ExecutionPolicy Bypass -File tools/auto_render_audit.ps1 -ExePath path/to/recompiled_game.exe -TimeoutSec 50
+```
+
+- **Flicker & Swap Detection**: Flags mid-frame or clear-only `SwapBuffers` triggers (`DISPFB1`, `DISPFB2`, `CSR`).
+- **Frustum & Saturation-Rail Audit**: Identifies off-screen or 16-bit guard-band saturated vertices per `PRIM` opcode.
+- **Color, Alpha & Texture Checks**: Detects zero-RGB texture modulation (`RGB=0,0,0` with `TME=1`) and unpopulated VRAM blocks.

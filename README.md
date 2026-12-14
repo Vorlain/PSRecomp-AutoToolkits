@@ -10,9 +10,11 @@ A unified C++20 and Python static recompilation and binary re-linking monorepo c
 | **PSP** | `psp-autotoolkit/` | MIPS `Allegrex` + VFPU + GE | End-to-end static lifter + `BaiserPortableGE` rendering pipeline |
 | **PS Vita** | `psvita-autotoolkit/` | ARMv7-A + NEON + `SceGxm` | VPK/FSELF ingest, ARM/NEON -> SSE/AVX2 SIMD lifting, AOT `.gxp` -> Vulkan SPIR-V shaders, Touch & Gyro mapping |
 | **PS2** | `ps2-autotoolkit/` | MIPS `Emotion Engine` + VU0/VU1 + GS | Virtual hardware & controller runtime (`ps2_cpp`) |
-| **PS3** | `ps3-autotoolkit/` | Cell BE (`PPU` + 6x `SPU`) + RSX | `.opd` + Recursive-descent PPU CFG + switch solver, **SPU-to-SSE/AVX2 SIMD lifter**, **AOT RSX Cg -> Vulkan SPIR-V**, NID/LV2/PSARC/Trophy pipeline |
+| **PS3** | `ps3-autotoolkit/` | Cell BE (`PPU` + 6x `SPU`) + RSX | PPU function discovery and lifting with [ps3recomp](https://github.com/sp00nznet/ps3recomp), SPU image carving, RSX shader microcode carving, NID/LV2/PSARC/trophy scans, re-psn online settings ([status](ps3-autotoolkit/README.md#what-it-does-today-and-what-it-does-not)) |
 | **PS4** | `ps4-autotoolkit/` | AMD Jaguar (`x86-64`) + GNM/GCN | SELF/ELF x86-64 binary re-linker, Orbis 64-bit NID & syscall patching, **AOT GCN -> Vulkan SPIR-V** |
 | **PS5** | `ps5-autotoolkit/` | AMD Zen 2 (`x86-64`) + AGC/RDNA2 | Prospero SELF/ELF re-linker, **AOT RDNA2 -> Vulkan 1.3 SPIR-V**, DualSense adaptive triggers & haptics runtime |
+
+Generated code, a successful build, a game that boots and a game that plays are separate milestones. Each console's README says which of them its toolkit reaches today.
 
 ## Quick Start
 
