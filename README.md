@@ -44,5 +44,5 @@ The toolkits are Python and also run on Linux and macOS. The `.bat` launchers ar
 
 ## Netplay Across PSP, PS Vita, PS3, PS4 & PS5 (`common/recomp_netplay.hpp`)
 * **PSP & PS Vita (`sceNetAdhoc*`):** Non-blocking 802.11 Ad-Hoc WLAN frame tunneling over UDP (`ports 3658 / 3659`).
-* **PS3 (`cellNp*` / `sceNp*`):** Direct **RPCN** matchmaking (`np.rpcs3.net:3657`) and UDP P2P relay (`port 3660`).
+* **PS3 (`cellNp*` / `sceNp*`):** Online play through a [re-psn](https://github.com/undecuple/re-psn) server with `--online psnr`: the ps3recomp runtime answers the title's NP calls (sign-in, Matching2 rooms, signaling) through it (see [`ps3-autotoolkit/README.md`](ps3-autotoolkit/README.md#ps3-online-play-through-re-psn---online-psnr)). Step 12 (`--enable-rpcn`, on by default) writes `ps3_rpcn_netcode.hpp` with an RPCN host (`np.rpcs3.net:3657`), but its `ps3_rpcn_connect()` only prints a message and returns 0: it does not connect to RPCN. `recomp_netplay.hpp` sets aside UDP port 3660 for PS3 P2P.
 * **PS4 & PS5 (`libSceNpMatching2` / `libSceNet`):** Orbis & Prospero PSN session hooks with UDP P2P room bridging (`ports 3661 / 3662`).
