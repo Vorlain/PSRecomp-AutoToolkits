@@ -18,3 +18,17 @@ jobs:
 
       - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio + Profiler)
         run: python -m compileall -q .
+
+  changelog:
+    # CHANGELOG.md is generated from git history (scripts/changelog.py): it must match the tags and VERSION.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: CHANGELOG.md matches git history
+        run: python scripts/changelog.py --check
