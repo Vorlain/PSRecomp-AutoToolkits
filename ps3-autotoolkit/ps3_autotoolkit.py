@@ -1,20 +1,77 @@
 ﻿#!/usr/bin/env python3
 import argparse
+import os
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(ROOT.parent / "common"))
+sys.path.insert(0, str(ROOT))
+import recomp_projects  # noqa: E402  (common/recomp_projects.py)
+import ps3_project  # noqa: E402
 
-def run_step(script_name: str, args: list[str]):
-    script_path = SCRIPTS / script_name
-    print(f"\n{'='*60}\n[PIPELINE] Running {script_name}\n{'='*60}", flush=True)
-    cmd = [sys.executable, str(script_path)] + args
-    res = subprocess.run(cmd)
-    if res.returncode != 0:
-        print(f"[ERROR] {script_name} failed with exit code {res.returncode}")
-        sys.exit(res.returncode)
+PLAN_PREFIX = "[PIPELINE] Plan: "
+
+
+def run_step(script_name: str, args: list[str], log) -> int:
+    """Run one step, copying its output to the console and to the run log. Returns its exit code."""
+    banner = f"\n{'='*60}\n[PIPELINE] Running {script_name}\n{'='*60}\n"
+    sys.stdout.write(banner)
+    sys.stdout.flush()
+    log.write(banner.encode("utf-8"))
+    cmd = [sys.executable, str(SCRIPTS / script_name)] + args
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    for raw in proc.stdout:
+        sys.stdout.buffer.write(raw)
+        sys.stdout.buffer.flush()
+        log.write(raw)
+        log.flush()
+    return proc.wait()
+
+
+def plan_steps(args, out_dir: Path) -> list[tuple[str, list[str]]]:
+    """The steps this run takes, in order, with their arguments."""
+    project = ["--project", str(out_dir)]
+    steps = []
+    if args.update_nids:
+        steps.append(("update_nid_db.py", ["--db", str(ROOT / "databases" / "nids.json")]))
+
+    ingest_args = ["--input", args.input, "--out", str(out_dir)]
+    for u in args.update:
+        ingest_args.extend(["--update", u])
+    for d in args.dlc:
+        ingest_args.extend(["--dlc", d])
+    for r in args.rap:
+        ingest_args.extend(["--rap", r])
+    if args.extract_assets:
+        ingest_args.append("--extract-assets")
+
+    steps.append(("01_ingest_decrypt.py", ingest_args))
+    steps.append(("10_trophy_trp_extract.py", project))
+    if args.extract_assets:
+        steps.append(("07_unpack_psarc.py", project))
+    steps.append(("02_prx_nid_scan.py", project + ["--db", str(ROOT / "databases" / "nids.json")]))
+    steps.append(("08_lv2_syscall_scan.py", project))
+    if not args.skip_spu:
+        steps.append(("03_spu_carver.py", project))
+    steps.append(("09_rsx_shader_scan.py", project))
+    steps.append(("04_lift_and_patch.py", project + ["--runtime", args.runtime]))
+    if args.enable_rpcn:
+        steps.append(("12_rpcn_netcode_patch.py", project + ["--spu-threads", str(args.spu_threads)]))
+    steps.append(("05_scaffold_build.py", project + ["--runtime", args.runtime] + (["--build"] if args.build else [])))
+    if args.online == "psnr":
+        steps.append(("13_np_online.py", project + ["--server", args.psnr_server, "--online-id", args.online_id]))
+    if args.package_release:
+        steps.append(("11_package_release.py", project))
+    if args.clean_public:
+        steps.append(("06_sanitize_tree.py", project))
+    return steps
+
 
 def main():
     parser = argparse.ArgumentParser(description="PS3 Static Recompilation Auto-Toolkit")
@@ -40,50 +97,33 @@ def main():
     out_dir = Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.update_nids:
-        run_step("update_nid_db.py", ["--db", str(ROOT / "databases" / "nids.json")])
+    steps = plan_steps(args, out_dir)
+    print(PLAN_PREFIX + ", ".join(name for name, _ in steps), flush=True)
+    recomp_projects.register_project(out_dir, "PS3")
+    rec = recomp_projects.RunRecorder(out_dir, "PS3", sys.argv[1:], vars(args), [name for name, _ in steps],
+                                      runtime_pin=ps3_project.runtime_pin(Path(args.runtime)))
+    print(f"[PIPELINE] Run #{rec.record['run']}: record {rec.path}", flush=True)
 
-    ingest_args = ["--input", args.input, "--out", str(out_dir)]
-    for u in args.update:
-        ingest_args.extend(["--update", u])
-    for d in args.dlc:
-        ingest_args.extend(["--dlc", d])
-    for r in args.rap:
-        ingest_args.extend(["--rap", r])
-    if args.extract_assets:
-        ingest_args.append("--extract-assets")
+    with open(rec.log_path, "ab") as log:
+        for name, step_args in steps:
+            rec.step_start(name)
+            t0 = time.monotonic()
+            rc = run_step(name, step_args, log)
+            rec.step_end(rc, time.monotonic() - t0)
+            if rc != 0:
+                msg = f"[ERROR] {name} failed with exit code {rc}\n"
+                sys.stdout.write(msg)
+                log.write(msg.encode("utf-8"))
+                rec.finish("failed", failed_step=name)
+                sys.exit(rc)
 
-    run_step("01_ingest_decrypt.py", ingest_args)
-    run_step("10_trophy_trp_extract.py", ["--project", str(out_dir)])
-
-    if args.extract_assets:
-        run_step("07_unpack_psarc.py", ["--project", str(out_dir)])
-
-    run_step("02_prx_nid_scan.py", ["--project", str(out_dir), "--db", str(ROOT / "databases" / "nids.json")])
-    run_step("08_lv2_syscall_scan.py", ["--project", str(out_dir)])
-
-    if not args.skip_spu:
-        run_step("03_spu_carver.py", ["--project", str(out_dir)])
-
-    run_step("09_rsx_shader_scan.py", ["--project", str(out_dir)])
-    run_step("04_lift_and_patch.py", ["--project", str(out_dir), "--runtime", args.runtime])
-    if args.enable_rpcn:
-        run_step("12_rpcn_netcode_patch.py", ["--project", str(out_dir), "--spu-threads", str(args.spu_threads)])
-
-    scaffold_args = ["--project", str(out_dir), "--runtime", args.runtime]
-    if args.build:
-        scaffold_args.append("--build")
-    run_step("05_scaffold_build.py", scaffold_args)
-
-    if args.online == "psnr":
-        run_step("13_np_online.py", ["--project", str(out_dir), "--server", args.psnr_server, "--online-id", args.online_id])
-
-    if args.package_release:
-        run_step("11_package_release.py", ["--project", str(out_dir)])
-
+    rec.finish("ok")
     if args.clean_public:
-        run_step("06_sanitize_tree.py", ["--project", str(out_dir)])
-
+        # The run history holds local paths: a public tree goes without it (and without AGENTS.md).
+        shutil.rmtree(out_dir / ".recomp", ignore_errors=True)
+        print("[CLEAN] Removed .recomp/ (run history).")
+    else:
+        ps3_project.write_agents_md(out_dir)
     print(f"\n[DONE] PS3 Recompilation Project ready at: {out_dir}")
 
 if __name__ == "__main__":

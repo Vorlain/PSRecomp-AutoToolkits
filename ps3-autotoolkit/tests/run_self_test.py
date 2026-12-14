@@ -140,9 +140,54 @@ def build_synthetic_ppu_elf() -> bytes:
 
     return bytes(buf)
 
+def check_run_records(out_proj: Path, game_dir: Path):
+    """Run history, project list, AGENTS.md and the ps3_project.py JSON entry point."""
+    sys.path.insert(0, str(ROOT.parent / "common"))
+    import recomp_projects as rp
+
+    runs = rp.list_runs(out_proj)
+    assert len(runs) == 1 and runs[0]["status"] == "ok", f"run record after a good run: {runs}"
+    rec = runs[0]
+    assert [s["name"] for s in rec["steps"]] == rec["planned"] and all(s["rc"] == 0 for s in rec["steps"]), rec
+    assert rec["planned"][0] == "01_ingest_decrypt.py" and "11_package_release.py" in rec["planned"], rec["planned"]
+    assert "[PIPELINE] Running 05_scaffold_build.py" in rp.run_log(out_proj, 1).read_text(encoding="utf-8")
+    assert any(Path(e["path"]) == out_proj.resolve() for e in rp.load_index()), "project not in the project list"
+    agents = (out_proj / "AGENTS.md").read_text(encoding="utf-8")
+    assert "TEST99999" in agents and "does not enter game code" in agents, "AGENTS.md"
+
+    tool = ROOT / "ps3_project.py"
+    show = json.loads(subprocess.run([sys.executable, str(tool), "show", str(out_proj), "--json"],
+                                     capture_output=True, text=True, check=True).stdout)
+    assert show["title_id"] == "TEST99999" and show["stages"]["scanned"] and show["stages"]["packaged"], show
+    assert show["counts"]["syscalls"] == 1 and show["last_run"]["status"] == "ok", show
+    det = json.loads(subprocess.run([sys.executable, str(tool), "detect", str(game_dir.parent), "--json"],
+                                    capture_output=True, text=True, check=True).stdout)
+    assert det["kind"] == "game folder" and det["title_id"] == "TEST99999", det
+
+    # A failing run is recorded with the step it stopped at, and the agent prompt says so.
+    bad = subprocess.run([sys.executable, str(ROOT / "ps3_autotoolkit.py"), "--input", str(TEST_ROOT / "missing"),
+                          "--out", str(out_proj)], capture_output=True, text=True)
+    assert bad.returncode != 0, "pipeline accepted a missing input"
+    last = rp.list_runs(out_proj)[0]
+    assert last["run"] == 2 and last["status"] == "failed" and last["failed_step"] == "01_ingest_decrypt.py", last
+    prompt = subprocess.run([sys.executable, str(tool), "prompt", str(out_proj)], capture_output=True, text=True,
+                            check=True).stdout
+    assert "Run #2 failed at 01_ingest_decrypt.py" in prompt and "Input path does not exist" in prompt, prompt
+    assert "do not help decrypt" in prompt, "agent prompt lacks the game-data rule"
+
+    # --clean-public leaves no run history (it holds local paths) and no AGENTS.md behind.
+    public = TEST_ROOT / "out_public"
+    res = subprocess.run([sys.executable, str(ROOT / "ps3_autotoolkit.py"), "--input", str(game_dir),
+                          "--out", str(public), "--clean-public"], capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout[-2000:]
+    assert not (public / ".recomp").exists() and not (public / "AGENTS.md").exists(), "local state in a public tree"
+
+
 def main():
     if TEST_ROOT.exists():
         shutil.rmtree(TEST_ROOT)
+    # The project list goes to a test folder, not the user's settings (common/recomp_projects.py).
+    os.environ["PSRECOMP_SETTINGS_DIR"] = str(TEST_ROOT / "settings")
 
     game_dir = TEST_ROOT / "mock_dump" / "PS3_GAME"
     usr_dir = game_dir / "USRDIR"
@@ -258,6 +303,8 @@ def main():
     assert "[network]" not in (online_proj / "config.toml").read_text(encoding="utf-8")
     names = zipfile.ZipFile(online_proj / "dist" / "TEST99999_Windows_x64.zip").namelist()
     assert "run_online.bat" not in names, f"stale run_online.bat packaged after a run without --online: {names}"
+
+    check_run_records(out_proj, game_dir)
 
     # A decrypted ELF given directly, under any name, becomes work/elf/EBOOT.elf for the later steps.
     named_elf = TEST_ROOT / "my_game.elf"
