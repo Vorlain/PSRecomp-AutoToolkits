@@ -4,6 +4,8 @@ from tkinter import filedialog, messagebox, scrolledtext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 class PspToolkitApp(tk.Tk):
     def __init__(self):
@@ -63,4 +65,6 @@ class PspToolkitApp(tk.Tk):
         self.run_cmd([sys.executable, str(ROOT / "tests" / "run_self_test.py")])
 
 if __name__ == "__main__":
-    PspToolkitApp().mainloop()
+    app = PspToolkitApp()
+    recomp_theme.apply(app)
+    app.mainloop()

@@ -6,6 +6,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 def browse_input():
     path = filedialog.askopenfilename(
@@ -66,4 +68,5 @@ tk.Checkbutton(f3, text="60 FPS Unlock + XA Audio", variable=fps_var).pack(side=
 tk.Checkbutton(f3, text="Auto-Build", variable=build_var).pack(side="left")
 
 tk.Button(root, text="Generate PSX Recompilation", command=run_pipeline, height=2, bg="#2563eb", fg="white").pack(fill="x", padx=12, pady=6)
+recomp_theme.apply(root, "PS1 Auto-Toolkit", "MIPS R3000A static recompilation project setup")
 root.mainloop()
