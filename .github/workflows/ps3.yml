@@ -1,0 +1,31 @@
+name: PS3 self-test
+# Runs only when the PS3 toolkit (including its runtime submodule pin), the shared
+# code or this file changes. The self-test drives the whole PS3 pipeline on a
+# synthetic EBOOT, using the ps3recomp runtime's lifter.
+on:
+  push:
+    paths:
+      - 'ps3-autotoolkit/**'
+      - 'common/**'
+      - '.github/workflows/ps3.yml'
+  pull_request:
+    paths:
+      - 'ps3-autotoolkit/**'
+      - 'common/**'
+      - '.github/workflows/ps3.yml'
+  workflow_dispatch:
+jobs:
+  ps3:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the ps3recomp runtime submodule
+        run: git submodule update --init --depth 1 ps3-autotoolkit/runtime
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: PS3 pipeline self-test
+        run: python ps3-autotoolkit/tests/run_self_test.py

@@ -1,0 +1,31 @@
+name: PS1 (PSX) smoke build
+# Runs only when this console's toolkit, the shared code or this file changes.
+on:
+  push:
+    paths:
+      - 'psx-autotoolkit/**'
+      - 'common/**'
+      - 'recomp_studio.py'
+      - '.github/workflows/psx.yml'
+  pull_request:
+    paths:
+      - 'psx-autotoolkit/**'
+      - 'common/**'
+      - 'recomp_studio.py'
+      - '.github/workflows/psx.yml'
+  workflow_dispatch:
+jobs:
+  psx:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: PS1 (PSX) end-to-end build test
+        run: |
+          python -c "import struct, pathlib; p = pathlib.Path('test_psx.exe'); hdr = bytearray(0x800); hdr[:8] = b'PS-X EXE'; struct.pack_into('<IIII', hdr, 0x10, 0x80010000, 0, 0x80010000, 16); code = struct.pack('<IIII', 0x24020001, 0x03E00008, 0, 0); p.write_bytes(hdr + code)"
+          python recomp_studio.py -i test_psx.exe -o build/test_psx_out --build
