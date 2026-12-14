@@ -132,6 +132,36 @@ def main():
     shaders = json.loads((out_proj / "work" / "rsx_shaders.json").read_text(encoding="utf-8"))
     assert len(shaders) == 1, f"Expected 1 carved RSX shader, found {len(shaders)}"
 
+    # Offline by default: no re-psn launchers.
+    assert not (out_proj / "run_online.bat").exists(), "run_online.bat written without --online psnr"
+
+    # --online psnr: re-psn settings in config.toml, launchers that set the runtime's environment,
+    # and both launchers in the release zip.
+    online_proj = TEST_ROOT / "out_online"
+    res = subprocess.run([
+        sys.executable, str(ROOT / "ps3_autotoolkit.py"),
+        "--input", str(game_dir), "--out", str(online_proj), "--package-release",
+        "--online", "psnr", "--psnr-server", "psnr.example.org:36100", "--online-id", "Self_Test",
+    ])
+    assert res.returncode == 0, "Pipeline with --online psnr exited with non-zero status"
+    cfg = (online_proj / "config.toml").read_text(encoding="utf-8")
+    assert cfg.count("[network]") == 1 and 'server = "psnr.example.org:36100"' in cfg, "config.toml lacks [network]"
+    bat = (online_proj / "run_online.bat").read_text(encoding="utf-8")
+    assert "set PS3_NET_ONLINE=1" in bat and "set PSNR_SERVER=psnr.example.org:36100" in bat, "run_online.bat lacks the environment"
+    assert "set PS3_NP_ONLINE_ID=Self_Test" in bat
+    sh = (online_proj / "run_online.sh").read_text(encoding="utf-8")
+    assert "export PS3_NET_ONLINE=1" in sh and "PSNR_SERVER:-psnr.example.org:36100" in sh, "run_online.sh lacks the environment"
+    import zipfile
+    names = zipfile.ZipFile(online_proj / "dist" / "TEST99999_Windows_x64.zip").namelist()
+    assert "run_online.bat" in names and "run_online.sh" in names, f"launchers missing from the release zip: {names}"
+
+    # A server that is not a host[:port] is refused before anything is written.
+    bad = subprocess.run([
+        sys.executable, str(ROOT / "scripts" / "13_np_online.py"),
+        "--project", str(online_proj), "--server", "evil & del *",
+    ])
+    assert bad.returncode != 0, "13_np_online.py accepted a server with shell characters"
+
     shutil.rmtree(TEST_ROOT)
     print("\n[PASS] PS3 Auto-Toolkit End-to-End Self-Test PASSED (SFO, PPU OPD, LV2 Syscalls, SPU Carver, RSX Shaders, Input/Audio/Audit Scaffolding & Release Zip).")
 
