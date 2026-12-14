@@ -17,6 +17,7 @@ here, so a launcher (for example the re-psn desktop app's Play) can pick the ser
 import argparse
 import json
 import re
+import stat
 from pathlib import Path
 
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
@@ -72,13 +73,30 @@ def write_launchers(project: Path, exe: str, server: str, online_id: str) -> Non
     bat.append(f'"%~dp0{exe}" %*')
     sh.append(f'exec "$(dirname "$0")/{exe.removesuffix(".exe")}" "$@"')
     (project / "run_online.bat").write_text("\r\n".join(bat) + "\r\n", encoding="utf-8")
-    (project / "run_online.sh").write_text("\n".join(sh) + "\n", encoding="utf-8")
+    sh_path = project / "run_online.sh"
+    sh_path.write_text("\n".join(sh) + "\n", encoding="utf-8")
+    sh_path.chmod(sh_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+SECTION_RE = re.compile(r"^\s*\[([^\]]*)\]\s*(?:#.*)?$")
+
+
+def without_network_section(text: str) -> str:
+    """text with every [network] section removed: its header line and the lines up to the next section header."""
+    kept, skipping = [], False
+    for line in text.splitlines():
+        header = SECTION_RE.match(line)
+        if header:
+            skipping = header.group(1).strip() == "network"
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def write_config(project: Path, server: str, online_id: str) -> None:
     config = project / "config.toml"
     text = config.read_text(encoding="utf-8") if config.exists() else ""
-    text = re.sub(r"\n*\[network\]\n(?:[^\[].*\n?)*", "\n", text).rstrip("\n")
+    text = without_network_section(text).rstrip("\n")
     text += ("\n\n[network]\n"
              'backend = "re-psn"\n'
              f'server = "{server}"\n'

@@ -32,7 +32,9 @@ def main():
         for exe in (proj / "build").rglob("*.exe"):
             shutil.copy2(exe, stage / exe.name)
 
-    for cfg in ("config.toml", "recomp_manifest.json", "run_online.bat", "run_online.sh"):
+    # The zip is the Windows x64 build, so it takes run_online.bat; run_online.sh starts a
+    # binary without .exe, which this step does not package.
+    for cfg in ("config.toml", "recomp_manifest.json", "run_online.bat"):
         if (proj / cfg).exists():
             shutil.copy2(proj / cfg, stage / cfg)
 

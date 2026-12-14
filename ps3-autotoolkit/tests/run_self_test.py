@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -153,7 +154,22 @@ def main():
     assert "export PS3_NET_ONLINE=1" in sh and "PSNR_SERVER:-psnr.example.org:36100" in sh, "run_online.sh lacks the environment"
     import zipfile
     names = zipfile.ZipFile(online_proj / "dist" / "TEST99999_Windows_x64.zip").namelist()
-    assert "run_online.bat" in names and "run_online.sh" in names, f"launchers missing from the release zip: {names}"
+    assert "run_online.bat" in names and "run_online.sh" not in names, f"Windows zip should hold run_online.bat only: {names}"
+    if os.name != "nt":
+        assert os.access(online_proj / "run_online.sh", os.X_OK), "run_online.sh is not executable"
+
+    # Running the step again replaces [network] and keeps the sections around it,
+    # including a header written with a trailing space or comment.
+    cfg_path = online_proj / "config.toml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + "\n[graphics]\nwidth = 1920\n\n[network] # old\nserver = \"x\"\n\n[audio]\nvolume = 5\n", encoding="utf-8")
+    again = subprocess.run([
+        sys.executable, str(ROOT / "scripts" / "13_np_online.py"),
+        "--project", str(online_proj), "--server", "psnr.example.org", "--online-id", "Self_Test",
+    ])
+    assert again.returncode == 0, "13_np_online.py failed on a second run"
+    cfg = cfg_path.read_text(encoding="utf-8")
+    assert cfg.count("[network]") == 1 and 'server = "psnr.example.org"' in cfg, f"[network] not replaced:\n{cfg}"
+    assert "[graphics]\nwidth = 1920" in cfg and "[audio]\nvolume = 5" in cfg, f"a section after [network] was lost:\n{cfg}"
 
     # A server that is not a host[:port] is refused before anything is written.
     bad = subprocess.run([
