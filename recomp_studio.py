@@ -135,6 +135,12 @@ def launch_gui():
     recomp_theme.apply(root, "RecompStudio", "PS1 to PS5: pick a game file or folder; the console is detected for you.")
     root.mainloop()
 
+def read_version() -> str:
+    try:
+        return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "unknown"
+
 def main():
     if len(sys.argv) == 1:
         launch_gui()
@@ -144,6 +150,7 @@ def main():
     parser.add_argument("--out", "-o", required=True)
     parser.add_argument("--console", choices=list(TOOLKIT_MAP.keys()))
     parser.add_argument("--build", action="store_true")
+    parser.add_argument("--version", action="version", version=f"PSRecomp-AutoToolkits {read_version()}")
     args = parser.parse_args()
 
     target = Path(args.input).resolve()
