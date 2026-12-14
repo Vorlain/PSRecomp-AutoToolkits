@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parent
 
 TOOLKIT_MAP = {
     "PS1 (PSX)": ROOT / "psx-autotoolkit" / "psx_autotoolkit.py",
-    "PSP": ROOT / "psp" / "psp_autotoolkit.py",
+    "PSP": ROOT / "psp-autotoolkit" / "psp_autotoolkit.py",
     "PS Vita": ROOT / "psvita-autotoolkit" / "psvita_autotoolkit.py",
-    "PS2": ROOT / "ps2" / "ps2_autotoolkit.py",
+    "PS2": ROOT / "ps2-autotoolkit" / "ps2_autotoolkit.py",
     "PS3": ROOT / "ps3-autotoolkit" / "ps3_autotoolkit.py",
     "PS4": ROOT / "ps4-autotoolkit" / "ps4_autotoolkit.py",
     "PS5": ROOT / "ps5-autotoolkit" / "ps5_autotoolkit.py",

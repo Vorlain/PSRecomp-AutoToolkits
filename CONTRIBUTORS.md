@@ -13,5 +13,5 @@ People who have contributed to PSRecomp-AutoToolkits, with their merged pull req
 | Project | Used for |
 | :--- | :--- |
 | [ps3recomp](https://github.com/sp00nznet/ps3recomp) by sp00nznet | PS3 runtime and PPU lifter (`ps3-autotoolkit/runtime`, a git submodule) |
-| [BaiserPortableGE](https://github.com/vVKamiVv/BaiserPortableGE) and [BaiserPortableRenderer](https://github.com/vVKamiVv/BaiserPortableRenderer) by vVKamiVv | PSP GE and rendering (`psp/external/`, git submodules) |
+| [BaiserPortableGE](https://github.com/vVKamiVv/BaiserPortableGE) and [BaiserPortableRenderer](https://github.com/vVKamiVv/BaiserPortableRenderer) by vVKamiVv | PSP GE and rendering (`psp-autotoolkit/external/`, git submodules) |
 | [RPCS3](https://github.com/RPCS3/rpcs3) | Source of the PS3 NID names in `ps3-autotoolkit/databases/nids.json` (fetched by `ps3-autotoolkit/scripts/update_nid_db.py`) |
