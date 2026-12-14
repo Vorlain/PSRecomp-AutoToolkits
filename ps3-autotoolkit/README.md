@@ -2,7 +2,7 @@
 
 A Python pipeline that takes a PS3 game you own (a `.pkg`, an `.iso`, a `PS3_GAME` folder or an `EBOOT.BIN`) and sets up a C++ project for porting it by static recompilation with [ps3recomp](https://github.com/sp00nznet/ps3recomp). It gathers what a port needs from the game: its imports, system calls, SPU programs, shaders and PPU functions. It then runs ps3recomp's PPU lifter and writes a CMake project around the result.
 
-![PS3 Auto-Toolkit window (Launch_PS3_Toolkit.bat): inputs, update, DLC, RAP folder, runtime path and pipeline options](../docs/images/ps3_toolkit.png)
+![PS3 Auto-Toolkit window (Launch_PS3_Toolkit.bat): a finished run, with the tools found, the options and each step's result next to the log](../docs/images/ps3_toolkit.png)
 
 ## What it does today, and what it does not
 
@@ -73,6 +73,39 @@ Common options (see `--help` for all): `--update`, `--dlc` and `--rap` add title
 | `13_np_online.py` | Online settings and launchers (with `--online psnr`) |
 | `11_package_release.py` | The release zip (with `--package-release`) |
 | `06_sanitize_tree.py` | Removes `work/` and local files from the project (with `--clean-public`) |
+
+## The window
+
+`Launch_PS3_Toolkit.bat` (Windows) or `Launch_PS3_Toolkit.sh` opens it. It has three pages:
+
+- **New run**: the inputs and options, with a tooltip on each. It shows what the toolkit sees in the input (title ID, kind), and which tools it found (ps3recomp runtime, CMake, Ninja, a compiler, 7-Zip). While the pipeline runs, it shows each step's result and time next to the log. **Stop** ends the run and everything it started. **Copy command** gives the same run as a command line.
+- **Projects**: one card per output folder, with the stages reached (scanned, lifted, built, packaged), what the scans found, and the last run.
+- **Run history**: every run of a project, with its options, the step it failed at and the first error line. **Use these options** fills in a new run. **Copy agent prompt** copies a prompt for a coding agent: the run's options, the step it reached, the first error, the last log lines and the next milestone. No game files are included.
+
+![Projects page: a card per project with its stages, counts and last run](../docs/images/ps3_projects.png)
+
+![Run history page: three runs of one project, one failed at 05_scaffold_build.py with its first error line](../docs/images/ps3_history.png)
+
+## Project status for scripts and coding agents
+
+Every pipeline run, from the window or the command line, writes:
+
+- `<project>/.recomp/runs/NNNN.json` and `NNNN.log`: the run's options, its planned steps, each step's exit code and time, and its output. The record is updated after each step, so a stopped or crashed run still shows how far it got.
+- `<project>/AGENTS.md`: what the project is, the stage it has reached, its layout, and the next milestone, for a coding agent working in that folder. A file you edited yourself (without the first marker line) is left alone.
+- An entry in the list of known projects, in your settings folder (`%APPDATA%\PSRecomp-AutoToolkits` on Windows, `~/Library/Application Support/PSRecomp-AutoToolkits` on macOS, `~/.config/PSRecomp-AutoToolkits` on Linux). It is never written to the repository.
+
+`--clean-public` removes `.recomp/` and leaves out `AGENTS.md`, since both hold local paths.
+
+The same data, as JSON:
+
+```sh
+python ps3-autotoolkit/ps3_project.py list --json            # projects on this computer
+python ps3-autotoolkit/ps3_project.py show PROJECT --json    # stages, counts, last run
+python ps3-autotoolkit/ps3_project.py runs PROJECT --json    # the run history
+python ps3-autotoolkit/ps3_project.py prompt PROJECT [--run N]   # the agent prompt
+python ps3-autotoolkit/ps3_project.py detect INPUT --json     # what the toolkit sees in an input
+python ps3-autotoolkit/ps3_project.py preflight --json       # which tools it finds
+```
 
 ## PS3 Online Play through re-psn (`--online psnr`)
 
