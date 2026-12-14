@@ -61,7 +61,7 @@ python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out build/m
   --online psnr --psnr-server psnr.example.org:36100 --online-id Player_1
 ```
 
-- **`13_np_online.py`**: Adds a `[network]` section to `config.toml`, and writes `run_online.bat` and `run_online.sh`, which set `PS3_NET_ONLINE=1`, `PSNR_SERVER` and (if given) `PS3_NP_ONLINE_ID`, then start the executable. `--package-release` puts both launchers in the zip. `work/np_online.json` lists the title's `cellNp`/`sceNp` imports.
+- **`13_np_online.py`**: Adds a `[network]` section to `config.toml`, and writes `run_online.bat` and `run_online.sh`, which set `PS3_NET_ONLINE=1`, `PSNR_SERVER` and (if given) `PS3_NP_ONLINE_ID`, then start the executable in the same folder: use them from the release folder, next to the built executable. `--package-release` puts `run_online.bat` in the Windows zip. Running the step again replaces the `[network]` section and keeps the rest of `config.toml`. `work/np_online.json` lists the title's `cellNp`/`sceNp` imports.
 - A `PSNR_SERVER` or `PS3_NP_ONLINE_ID` already in the environment wins over the values written by the step, so the re-psn desktop app (or any launcher) can pick the server at start. Without `--psnr-server`, the launchers require `PSNR_SERVER` to be set.
 - `--psnr-server` takes `host` or `host:port` (port 36100 when left out). `--online-id` takes 3-16 letters, digits, `-` or `_`.
 - The default is `--online off`, which writes nothing. No game code is patched.
