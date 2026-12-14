@@ -33,6 +33,8 @@ python ps3-autotoolkit/ps3_autotoolkit.py --input path/to/PS3_GAME --out build/m
 This repository contains **no copyrighted Sony firmware, BIOS, keys, or game assets**. Users must supply their own legally obtained software and decryption keys.
 
 ## PS3 Auto-Toolkit (`ps3-autotoolkit/`) Pipeline & Features
+
+![PS3 Auto-Toolkit window (Launch_PS3_Toolkit.bat): inputs, update, DLC, RAP folder, runtime path and pipeline options](../docs/images/ps3_toolkit.png)
 The PS3 toolkit automates end-to-end static recompilation project setup for Cell Broadband Engine titles:
 
 ```powershell

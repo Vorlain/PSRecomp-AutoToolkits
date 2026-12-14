@@ -16,6 +16,8 @@ A unified C++20 and Python static recompilation and binary re-linking monorepo c
 
 ## Quick Start
 
+![RecompStudio window: game file or folder, detected console, Auto-Build CMake Output, output project directory](docs/images/recomp_studio.png)
+
 1. Double-click **`Launch_RecompStudio.bat`** (Windows), or run `./launch_recomp_studio.sh` (Linux) or `Launch_RecompStudio.command` (macOS). With no arguments, `recomp_studio.py` opens its window (Python with Tkinter).
 2. Select any PlayStation game image, package, or executable—**RecompStudio** automatically detects the console generation and runs the matching pipeline.
 3. Enable **Auto-Build CMake** to generate a standalone native C++20 executable.
