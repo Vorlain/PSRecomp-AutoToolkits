@@ -6,6 +6,7 @@ from pathlib import Path
 
 VITA_RUNTIME_HPP = """#pragma once
 #include "recomp_sony_hid.hpp"
+#include "recomp_netplay.hpp"
 #include <cstdint>
 #include <cstring>
 #include <immintrin.h>
@@ -69,7 +70,7 @@ def main():
     src_dir.mkdir(parents=True, exist_ok=True)
     import shutil
     common_dir = Path(__file__).resolve().parents[2] / "common"
-    for hdr in ("recomp_input.hpp", "recomp_sony_hid.hpp"):
+    for hdr in ("recomp_input.hpp", "recomp_sony_hid.hpp", "recomp_netplay.hpp"):
         if (common_dir / hdr).exists():
             shutil.copy2(common_dir / hdr, src_dir / hdr)
     (src_dir / "vita_runtime.hpp").write_text(VITA_RUNTIME_HPP, encoding="utf-8")
@@ -106,5 +107,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 

@@ -19,3 +19,8 @@ A unified C++20 and Python static recompilation and binary re-linking monorepo c
 1. Double-click **`Launch_RecompStudio.bat`** (or run `python recomp_studio.py`).
 2. Select any PlayStation game image, package, or executable—**RecompStudio** automatically detects the console generation and runs the matching pipeline.
 3. Enable **Auto-Build CMake** to generate a standalone native C++20 executable.
+
+## Netplay Across PSP, PS Vita, PS3, PS4 & PS5 (`common/recomp_netplay.hpp`)
+* **PSP & PS Vita (`sceNetAdhoc*`):** Non-blocking 802.11 Ad-Hoc WLAN frame tunneling over UDP (`ports 3658 / 3659`).
+* **PS3 (`cellNp*` / `sceNp*`):** Direct **RPCN** matchmaking (`np.rpcs3.net:3657`) and UDP P2P relay (`port 3660`).
+* **PS4 & PS5 (`libSceNpMatching2` / `libSceNet`):** Orbis & Prospero PSN session hooks with UDP P2P room bridging (`ports 3661 / 3662`).

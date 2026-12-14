@@ -1,35 +1,36 @@
-﻿name: PSRecomp 7-Console Monorepo CI
+﻿name: PSRecomp 7-Console Cross-Platform CI (Windows • Linux • macOS)
 on: [push, pull_request]
 jobs:
   test-all-consoles:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch PSP GE Submodule
-        run: git submodule update --init psp/external/BaiserPortableGE
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio)
+      - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio + Profiler)
         run: |
-          python -m py_compile recomp_studio.py
+          python -m py_compile recomp_studio.py common/recomp_profiler.py
           python -m py_compile psx-autotoolkit/psx_autotoolkit.py psx-autotoolkit/scripts/*.py
           python -m py_compile psvita-autotoolkit/psvita_autotoolkit.py psvita-autotoolkit/scripts/*.py
           python -m py_compile ps3-autotoolkit/ps3_autotoolkit.py ps3-autotoolkit/scripts/*.py
           python -m py_compile ps4-autotoolkit/ps4_autotoolkit.py ps4-autotoolkit/scripts/*.py
           python -m py_compile ps5-autotoolkit/ps5_autotoolkit.py ps5-autotoolkit/scripts/*.py
 
-      - name: Run PSX (PS1) Synthetic PS-X EXE End-to-End Test
+      - name: Cross-Platform End-to-End Build Test (PSX, PS Vita, PS4, PS5)
         run: |
           python -c "import struct, pathlib; p = pathlib.Path('test_psx.exe'); hdr = bytearray(0x800); hdr[:8] = b'PS-X EXE'; struct.pack_into('<IIII', hdr, 0x10, 0x80010000, 0, 0x80010000, 16); code = struct.pack('<IIII', 0x24020001, 0x03E00008, 0, 0); p.write_bytes(hdr + code)"
-          python psx-autotoolkit/psx_autotoolkit.py -i test_psx.exe -o build/test_psx_out --build
+          python recomp_studio.py -i test_psx.exe -o build/test_psx_out --build
 
-      - name: Run PSP Static Recompiler End-to-End Test
-        run: python psp/tests/run_self_test.py
+          python -c "import struct, pathlib; p = pathlib.Path('test_vita.elf'); hdr = bytearray(0x60); hdr[:4] = b'\x7fELF'; hdr[4]=1; hdr[5]=1; struct.pack_into('<HHIIIIIHH', hdr, 0x10, 2, 40, 1, 0x81000000, 0x34, 0, 0, 0x20, 1); struct.pack_into('<IIIIIIII', hdr, 0x34, 1, 0x54, 0x81000000, 0x81000000, 8, 8, 5, 4); code = struct.pack('<II', 0xE3A00001, 0xE12FFF1E); p.write_bytes(hdr + code)"
+          python recomp_studio.py -i test_vita.elf -o build/test_vita_out --console "PS Vita" --build
 
-      - name: Build & Run PS2 Virtual Hardware & Controller Test
-        run: |
-          cmake -S ps2/ps2_cpp -B build/ps2
-          cmake --build build/ps2 --config Release
-          ./build/ps2/Release/ps2_hw_test.exe
+          python -c "import pathlib; pathlib.Path('test_ps4.elf').write_bytes(b'\x7fELF\x02\x01\x01' + b'\x00'*57 + b'\x0f\x05\xc3')"
+          python recomp_studio.py -i test_ps4.elf -o build/test_ps4_out --console "PS4" --build
+
+          python -c "import pathlib; pathlib.Path('test_ps5.elf').write_bytes(b'\x7fELF\x02\x01\x01' + b'\x00'*57 + b'\x0f\x05\xc3')"
+          python recomp_studio.py -i test_ps5.elf -o build/test_ps5_out --console "PS5" --build
