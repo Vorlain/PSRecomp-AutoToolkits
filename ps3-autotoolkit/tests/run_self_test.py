@@ -127,7 +127,8 @@ def main():
     assert len(spu_manifest) == 1, f"Expected 1 carved SPU ELF, found {len(spu_manifest)}"
 
     syscalls = json.loads((out_proj / "work" / "lv2_syscalls.json").read_text(encoding="utf-8"))
-    assert any(s["id"] == 41 for s in syscalls), "Expected sys_ppu_thread_create (41) in LV2 scan"
+    assert any(s["id"] == 41 and s["name"] == "_sys_ppu_thread_exit" for s in syscalls), \
+        f"Expected _sys_ppu_thread_exit (41) in LV2 scan: {syscalls}"
 
     shaders = json.loads((out_proj / "work" / "rsx_shaders.json").read_text(encoding="utf-8"))
     assert len(shaders) == 1, f"Expected 1 carved RSX shader, found {len(shaders)}"
