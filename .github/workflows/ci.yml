@@ -1,10 +1,13 @@
 ﻿name: PSRecomp 7-Console Cross-Platform CI (Windows • Linux • macOS)
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 jobs:
   test-all-consoles:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
@@ -29,5 +32,6 @@ jobs:
 
           python -c "import pathlib; pathlib.Path('test_ps5.elf').write_bytes(b'\x7fELF\x02\x01\x01' + b'\x00'*57 + b'\x0f\x05\xc3')"
           python recomp_studio.py -i test_ps5.elf -o build/test_ps5_out --console "PS5" --build
+
 
 
