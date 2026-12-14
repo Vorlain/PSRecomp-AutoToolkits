@@ -2,8 +2,8 @@
 	path = ps3-autotoolkit/runtime
 	url = https://github.com/sp00nznet/ps3recomp.git
 [submodule "psp/external/BaiserPortableGE"]
-	path = psp/external/BaiserPortableGE
+	path = psp-autotoolkit/external/BaiserPortableGE
 	url = https://github.com/vVKamiVv/BaiserPortableGE.git
 [submodule "psp/external/BaiserPortableRenderer"]
-	path = psp/external/BaiserPortableRenderer
+	path = psp-autotoolkit/external/BaiserPortableRenderer
 	url = https://github.com/vVKamiVv/BaiserPortableRenderer.git

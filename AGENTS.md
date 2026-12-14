@@ -5,8 +5,8 @@ Read `README.md` (routes per console) and `CONTRIBUTING.md` (tests, pull request
 ## Layout
 
 - `recomp_studio.py`: GUI and CLI router; detects the console and runs that console's toolkit with `-i`/`-o`/`--build`.
-- `<console>-autotoolkit/` (PS1 `psx-`, PS Vita `psvita-`, PS3 `ps3-`, PS4 `ps4-`, PS5 `ps5-`): `<console>_autotoolkit.py` runs numbered steps in `scripts/` (`01_...`, `02_...`) and writes a C++ project from `templates/`.
-- `psp/` and `ps2/` have their own layouts (see the README's route table).
+- `<console>-autotoolkit/` (`psx-`, `psp-`, `psvita-`, `ps2-`, `ps3-`, `ps4-`, `ps5-`): each has `<console>_autotoolkit.py`, taking `-i`/`-o`/`--build`, and a window (`<console>_gui.py`, started by `Launch_<Console>_Toolkit.bat` / `.sh`; PS2 has none). PS1, PS Vita, PS3, PS4 and PS5 run numbered steps in `scripts/` (`01_...`, `02_...`) and write a C++ project from `templates/`. PSP (`src/`) and PS2 (`tools/`) have their own pipelines, which their `_autotoolkit.py` calls.
+- `<console>-autotoolkit/runtime`: the runtime a console's generated projects build against, where it is kept in-tree or as a submodule (PS1, PS3); PSP and PS2 keep theirs in `psp-autotoolkit/runtime` and `ps2-autotoolkit/ps2_cpp`.
 - `common/`: headers shared by the generated projects (input, audio, netplay, tracing).
 - `ps3-autotoolkit/runtime`: the [ps3recomp](https://github.com/sp00nznet/ps3recomp) runtime and lifter, a git submodule. Read it for the formats the PS3 steps must match (for example `tools/elf_parser.py`, `tools/gen_imports.py`, `runtime/syscalls/lv2_syscall_table.h`). Do not edit it here.
 
