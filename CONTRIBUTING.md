@@ -34,9 +34,9 @@ CI runs each console's workflow only when that console's folder, `common/`, `rec
 
 ## Pull requests
 
-- One topic per pull request. Start the title with the console or area it changes, for example `ps3: ...` or `ci: ...`.
+- One topic per pull request.
 - Describe the problem, the change and the test.
-- Add a line for the change under **Unreleased** in `CHANGELOG.md`, ending with the pull request number. Releases are described in `RELEASING.md`.
+- Write the title in conventional-commit form, for example `fix(ps3): ...` or `feat(gui): ...`: it becomes the changelog entry. `CHANGELOG.md` is generated (`RELEASING.md`), so don't edit it.
 - Keep a file's encoding and line endings as they are. Some files start with a UTF-8 byte-order mark, and a rewrite that drops it shows every line as changed.
 - Code meant for ps3recomp itself (`ps3-autotoolkit/runtime`) goes to [ps3recomp](https://github.com/sp00nznet/ps3recomp); here, only the submodule pin changes. The same goes for the PSP renderers in `psp-autotoolkit/external/`.
 - Add yourself to `CONTRIBUTORS.md`.
