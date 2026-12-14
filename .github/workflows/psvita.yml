@@ -1,0 +1,31 @@
+name: PS Vita smoke build
+# Runs only when this console's toolkit, the shared code or this file changes.
+on:
+  push:
+    paths:
+      - 'psvita-autotoolkit/**'
+      - 'common/**'
+      - 'recomp_studio.py'
+      - '.github/workflows/psvita.yml'
+  pull_request:
+    paths:
+      - 'psvita-autotoolkit/**'
+      - 'common/**'
+      - 'recomp_studio.py'
+      - '.github/workflows/psvita.yml'
+  workflow_dispatch:
+jobs:
+  psvita:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: PS Vita end-to-end build test
+        run: |
+          python -c "import struct, pathlib; p = pathlib.Path('test_vita.elf'); hdr = bytearray(0x60); hdr[:4] = b'\x7fELF'; hdr[4]=1; hdr[5]=1; struct.pack_into('<HHIIIIIHH', hdr, 0x10, 2, 40, 1, 0x81000000, 0x34, 0, 0, 0x20, 1); struct.pack_into('<IIIIIIII', hdr, 0x34, 1, 0x54, 0x81000000, 0x81000000, 8, 8, 5, 4); code = struct.pack('<II', 0xE3A00001, 0xE12FFF1E); p.write_bytes(hdr + code)"
+          python recomp_studio.py -i test_vita.elf -o build/test_vita_out --console "PS Vita" --build

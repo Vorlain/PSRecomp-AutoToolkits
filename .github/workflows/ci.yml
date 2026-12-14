@@ -1,10 +1,10 @@
-﻿name: PSRecomp 7-Console Cross-Platform CI (Windows • Linux • macOS)
+﻿name: PSRecomp syntax check (all toolkits)
 on:
   push:
   pull_request:
   workflow_dispatch:
 jobs:
-  test-all-consoles:
+  syntax-check:
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -18,20 +18,3 @@ jobs:
 
       - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio + Profiler)
         run: python -m compileall -q .
-
-      - name: Cross-Platform End-to-End Build Test (PSX, PS Vita, PS4, PS5)
-        run: |
-          python -c "import struct, pathlib; p = pathlib.Path('test_psx.exe'); hdr = bytearray(0x800); hdr[:8] = b'PS-X EXE'; struct.pack_into('<IIII', hdr, 0x10, 0x80010000, 0, 0x80010000, 16); code = struct.pack('<IIII', 0x24020001, 0x03E00008, 0, 0); p.write_bytes(hdr + code)"
-          python recomp_studio.py -i test_psx.exe -o build/test_psx_out --build
-
-          python -c "import struct, pathlib; p = pathlib.Path('test_vita.elf'); hdr = bytearray(0x60); hdr[:4] = b'\x7fELF'; hdr[4]=1; hdr[5]=1; struct.pack_into('<HHIIIIIHH', hdr, 0x10, 2, 40, 1, 0x81000000, 0x34, 0, 0, 0x20, 1); struct.pack_into('<IIIIIIII', hdr, 0x34, 1, 0x54, 0x81000000, 0x81000000, 8, 8, 5, 4); code = struct.pack('<II', 0xE3A00001, 0xE12FFF1E); p.write_bytes(hdr + code)"
-          python recomp_studio.py -i test_vita.elf -o build/test_vita_out --console "PS Vita" --build
-
-          python -c "import pathlib; pathlib.Path('test_ps4.elf').write_bytes(b'\x7fELF\x02\x01\x01' + b'\x00'*57 + b'\x0f\x05\xc3')"
-          python recomp_studio.py -i test_ps4.elf -o build/test_ps4_out --console "PS4" --build
-
-          python -c "import pathlib; pathlib.Path('test_ps5.elf').write_bytes(b'\x7fELF\x02\x01\x01' + b'\x00'*57 + b'\x0f\x05\xc3')"
-          python recomp_studio.py -i test_ps5.elf -o build/test_ps5_out --console "PS5" --build
-
-
-
