@@ -9,7 +9,7 @@ SCRIPTS = ROOT / "scripts"
 
 def run_step(script_name: str, args: list[str]):
     script_path = SCRIPTS / script_name
-    print(f"\n{'='*60}\n[PIPELINE] Running {script_name}\n{'='*60}")
+    print(f"\n{'='*60}\n[PIPELINE] Running {script_name}\n{'='*60}", flush=True)
     cmd = [sys.executable, str(script_path)] + args
     res = subprocess.run(cmd)
     if res.returncode != 0:

@@ -266,7 +266,10 @@ def main():
         imports_json = proj / "work" / "EBOOT.imports.json"
         if imports_json.exists():
             cmd.extend(["--hle-stubs", str(imports_json)])
-        subprocess.run(cmd)
+        res = subprocess.run(cmd)
+        if res.returncode != 0:
+            print(f"[ERROR] ppu_lifter.py failed with exit code {res.returncode}")
+            sys.exit(res.returncode)
     else:
         emit_builtin_ppu_cpp(funcs, recomp_out)
         print(f"[OK] Generated C++20 PPU dispatch & lifted stubs ({min(len(funcs), 512)} functions) -> src/recomp/recomp_entry.cpp.")
