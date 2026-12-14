@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 import argparse
 import json
 import shutil
@@ -67,5 +67,15 @@ def main():
     # Generate color-coded HTML fault dashboard & run 6-second live boot probe if built
     subprocess.run([sys.executable, str(proj / "tools" / "recomp_fault_dashboard.py"), "--project", str(proj)], check=False)
 
+_inject_common_input(sys.argv[sys.argv.index('--project')+1]) if '--project' in sys.argv else None
 if __name__ == "__main__":
     main()
+# Copy shared DualSense / DualShock 4 / XInput controller headers into generated PS3 project
+def _inject_common_input(proj_dir):
+    import shutil
+    common_dir = Path(__file__).resolve().parents[2] / "common"
+    src_dir = Path(proj_dir) / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    for hdr in ("recomp_input.hpp", "recomp_sony_hid.hpp"):
+        if (common_dir / hdr).exists():
+            shutil.copy2(common_dir / hdr, src_dir / hdr)

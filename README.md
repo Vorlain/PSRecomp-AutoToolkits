@@ -1,57 +1,21 @@
-﻿# PSRecomp-AutoToolkits
+﻿# PSRecomp-AutoToolkits (PS1 • PSP • PS Vita • PS2 • PS3 • PS4 • PS5)
 
-Automated static recompilation toolkits, asset extractors, texture/geometry decoders, and runtime utilities spanning the PlayStation ecosystem (**PS1 / PS2 / PSP / PS3 / PS4**).
+A unified C++20 and Python static recompilation and binary re-linking monorepo covering **all seven PlayStation architectures** under one consistent `01`–`12` pipeline and universal auto-detect launcher (`Launch_RecompStudio.bat`).
 
----
+## Supported PlayStation Platforms
 
-## Supported Consoles & Directory Layout
-
-| Console | Directory | Status | Key Capabilities |
+| Console | Toolkit Folder | Target CPU / GPU | Key Features |
 | :--- | :--- | :--- | :--- |
-| **PS1** | `ps1/` | Supported | Executable analysis, binary lifting helpers, and asset extraction utilities |
-| **PS2** | `ps2/` | Active (`ps2_kit.py`) | Unified ISO/archive unpacking, GS texture/CLUT unswizzling, GMDL geometry & terrain/audio tools |
-| **PSP** | `psp/` | Supported | PRX/ELF extraction, Allegrex MIPS recompilation helpers, and texture/audio pipelines |
-| **PS3** | `ps3/` | Supported | PPU/SPU binary inspection, SELF/PKG utilities, and asset conversion helpers |
-| **PS4** | `ps4/` | Supported | Orbis ELF/PKG inspection, shader/asset extraction, and recompilation utilities |
+| **PS1 (PSX)** | `psx-autotoolkit/` | MIPS I `R3000A` + `COP2` GTE | Recursive-descent CFG, **PGXP sub-pixel vertex precision**, 16:9 widescreen scaling, HLE BIOS (`A0`/`B0`/`C0`) |
+| **PSP** | `psp/` | MIPS `Allegrex` + VFPU + GE | End-to-end static lifter + `BaiserPortableGE` rendering pipeline |
+| **PS Vita** | `psvita-autotoolkit/` | ARMv7-A + NEON + `SceGxm` | VPK/FSELF ingest, ARM/NEON -> SSE/AVX2 SIMD lifting, AOT `.gxp` -> Vulkan SPIR-V shaders, Touch & Gyro mapping |
+| **PS2** | `ps2/` | MIPS `Emotion Engine` + VU0/VU1 + GS | Virtual hardware & controller runtime (`ps2_cpp`) |
+| **PS3** | `ps3-autotoolkit/` | Cell BE (`PPU` + 6x `SPU`) + RSX | `.opd` + Recursive-descent PPU CFG + switch solver, **SPU-to-SSE/AVX2 SIMD lifter**, **AOT RSX Cg -> Vulkan SPIR-V**, NID/LV2/PSARC/Trophy pipeline |
+| **PS4** | `ps4-autotoolkit/` | AMD Jaguar (`x86-64`) + GNM/GCN | SELF/ELF x86-64 binary re-linker, Orbis 64-bit NID & syscall patching, **AOT GCN -> Vulkan SPIR-V** |
+| **PS5** | `ps5-autotoolkit/` | AMD Zen 2 (`x86-64`) + AGC/RDNA2 | Prospero SELF/ELF re-linker, **AOT RDNA2 -> Vulkan 1.3 SPIR-V**, DualSense adaptive triggers & haptics runtime |
 
----
+## Quick Start
 
-## PlayStation 2 Unified Toolkit (`ps2/tools/ps2_kit.py`)
-
-A standalone Python toolkit built for PS2 static recompilation workflows and asset extraction pipelines.
-
-### Modules (`ps2/tools/ps2_toolkit/`)
-* **`iso_archive.py`** — Parses PS2 ISO images and extracts packed game archives/bundles.
-* **`gs_textures.py`** — Decodes PlayStation 2 Graphics Synthesizer (GS) textures and CLUT palettes (including `PSMT4` and `PSMT8` unswizzling) into standard PC formats.
-* **`gmdl_geometry.py`** — Extracts and converts 3D mesh, submesh, vertex, and UV data (`GMDL` / world bundles) for modern PC rendering backends (DirectX 11 / OpenGL).
-* **`terrain_audio.py`** — Extracts level terrain layouts, scene placement data, and PS2 ADPCM/SPU2 audio streams.
-
-### Quick Usage
-```bash
-# Run the unified PS2 toolkit CLI
-python ps2/tools/ps2_kit.py --help
-```
-
----
-
-
----
-
-## Auto Fault Logger
-
-Automated crash, exception, and runtime fault-logging utility for static recompilation builds:
-* Captures unhandled exceptions, register dumps, call stacks, and memory/PC fault addresses during native execution.
-* Generates structured diagnostic logs to streamline debugging recompilation boot loops and runtime traps.
----
-
-## Requirements
-
-* **Python 3.10+**
-* Standard image/numerics dependencies (e.g., `Pillow`, `numpy`).
-
----
-
-## Legal & Disclaimer
-
-This repository contains clean-room analysis, extraction, and static recompilation tooling only. **No copyrighted game files, BIOS dumps, firmware images, or decryption keys are included.** Users must supply legally obtained backups from media they own.
-
+1. Double-click **`Launch_RecompStudio.bat`** (or run `python recomp_studio.py`).
+2. Select any PlayStation game image, package, or executable—**RecompStudio** automatically detects the console generation and runs the matching pipeline.
+3. Enable **Auto-Build CMake** to generate a standalone native C++20 executable.

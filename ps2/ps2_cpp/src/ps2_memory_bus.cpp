@@ -21,7 +21,7 @@ uint8_t* MemoryBus::translate(uint32_t addr) {
     uint32_t phys = addr;
     const uint32_t top = addr & 0xE0000000u;
     if (top == 0x20000000u || top == 0x80000000u || top == 0xA0000000u) {
-        phys = addr & 0x01FFFFFFu;
+        phys = addr & PS2_MAIN_RAM_MASK;
     }
     if (phys < kMainRamSize) {
         return main_ram_.data() + phys;
@@ -93,3 +93,5 @@ void MemoryBus::write64(uint32_t addr, uint64_t val) {
 }
 
 } // namespace ps2
+
+

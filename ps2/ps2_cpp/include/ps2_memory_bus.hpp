@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <cstdint>
 #include <cstddef>
 #include <array>
@@ -9,7 +9,13 @@ namespace ps2 {
 
 class MemoryBus {
 public:
-    static constexpr uint32_t kMainRamSize   = 32u * 1024u * 1024u; // 32 MB
+    #ifndef PS2_MAIN_RAM_SIZE
+#define PS2_MAIN_RAM_SIZE (128u * 1024u * 1024u)
+#endif
+#ifndef PS2_MAIN_RAM_MASK
+#define PS2_MAIN_RAM_MASK 0x07FFFFFFu
+#endif
+    static constexpr uint32_t kMainRamSize   = PS2_MAIN_RAM_SIZE;
     static constexpr uint32_t kScratchSize   = 16u * 1024u;         // 16 KB
     static constexpr uint32_t kVuMemSize     = 64u * 1024u;         // 64 KB (VU0 + VU1)
     static constexpr uint32_t kScratchBase   = 0x70000000u;
@@ -51,3 +57,5 @@ private:
 };
 
 } // namespace ps2
+
+

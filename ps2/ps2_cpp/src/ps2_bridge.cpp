@@ -189,7 +189,7 @@ void ps2_sdk_hle_dispatch(int lib_id, int ord_idx) {
             uint64_t now = GetTickCount64();
             if (!t0) t0 = now;
             uint64_t ee_ticks = (now - t0 + 16ULL) * 147456ULL;
-            if (a0 >= 0x00100000u && a0 < 0x02000000u) {
+            if (a0 >= 0x00100000u && a0 < 0x08000000u) {
                 ps2_wr32(a0 + 0u, (uint32_t)(ee_ticks & 0xFFFFFFFFULL));
                 ps2_wr32(a0 + 4u, (uint32_t)(ee_ticks >> 32));
             }
@@ -197,8 +197,8 @@ void ps2_sdk_hle_dispatch(int lib_id, int ord_idx) {
             break;
         }
         if (lib_id == 10 && ord_idx == 11) {
-            if (a0 >= 0x00100000u && a0 < 0x02000000u) ps2_wr32(a0, 0x00100000u);
-            if (a1 >= 0x00100000u && a1 < 0x02000000u) ps2_wr32(a1, 0x01300000u);
+            if (a0 >= 0x00100000u && a0 < 0x08000000u) ps2_wr32(a0, 0x00100000u);
+            if (a1 >= 0x00100000u && a1 < 0x08000000u) ps2_wr32(a1, 0x01300000u);
             g_ee.r[2].u64[0] = 0; break;
         }
         if (lib_id == 10 && ord_idx == 8 && a1 >= 0x00800000u) {
@@ -391,7 +391,7 @@ void ps2_hle_sif_call_rpc(void) {
         if (rbuf && rsz >= 4u && ps2_ptr(rbuf)) ps2_wr32(rbuf, 1u);
     }
 
-    if (efn >= 0x00100000u && efn < 0x02000000u) {
+    if (efn >= 0x00100000u && efn < 0x08000000u) {
         g_ee.r[4].u64[0] = earg;
         ps2_ee_call(efn);
     }

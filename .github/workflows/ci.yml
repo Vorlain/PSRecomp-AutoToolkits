@@ -1,18 +1,33 @@
-﻿name: PSRecomp Monorepo CI
+﻿name: PSRecomp 7-Console Monorepo CI
 on: [push, pull_request]
 jobs:
-  test-all:
+  test-all-consoles:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # The PSP self-test builds BaiserPortableGE from its submodule; the others aren't needed here.
-      - name: Fetch the PSP GE submodule
+      - name: Fetch PSP GE Submodule
         run: git submodule update --init psp/external/BaiserPortableGE
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
+      - name: Syntax-Check All Python Toolkits (PS1-PS5 + Studio)
+        run: |
+          python -m py_compile recomp_studio.py
+          python -m py_compile psx-autotoolkit/psx_autotoolkit.py psx-autotoolkit/scripts/*.py
+          python -m py_compile psvita-autotoolkit/psvita_autotoolkit.py psvita-autotoolkit/scripts/*.py
+          python -m py_compile ps3-autotoolkit/ps3_autotoolkit.py ps3-autotoolkit/scripts/*.py
+          python -m py_compile ps4-autotoolkit/ps4_autotoolkit.py ps4-autotoolkit/scripts/*.py
+          python -m py_compile ps5-autotoolkit/ps5_autotoolkit.py ps5-autotoolkit/scripts/*.py
+
+      - name: Run PSX (PS1) Synthetic PS-X EXE End-to-End Test
+        run: |
+          python -c "import struct, pathlib; p = pathlib.Path('test_psx.exe'); hdr = bytearray(0x800); hdr[:8] = b'PS-X EXE'; struct.pack_into('<IIII', hdr, 0x10, 0x80010000, 0, 0x80010000, 16); code = struct.pack('<IIII', 0x24020001, 0x03E00008, 0, 0); p.write_bytes(hdr + code)"
+          python psx-autotoolkit/psx_autotoolkit.py -i test_psx.exe -o build/test_psx_out --build
+
       - name: Run PSP Static Recompiler End-to-End Test
         run: python psp/tests/run_self_test.py
+
       - name: Build & Run PS2 Virtual Hardware & Controller Test
         run: |
           cmake -S ps2/ps2_cpp -B build/ps2

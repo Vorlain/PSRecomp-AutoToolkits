@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 import argparse
 import subprocess
 import sys
@@ -27,6 +27,8 @@ def main():
     parser.add_argument("--update-nids", action="store_true", help="Refresh NID database from RPCS3 before scanning")
     parser.add_argument("--runtime", default=str(ROOT / "runtime"), help="Path to ps3recomp runtime SDK")
     parser.add_argument("--skip-spu", action="store_true", help="Skip embedded SPU binary carving")
+    parser.add_argument("--enable-rpcn", action="store_true", default=True, help="Hook cellNp/sceNp NIDs to RPCN matchmaking")
+    parser.add_argument("--spu-threads", type=int, default=6, help="Host SPU worker thread count")
     parser.add_argument("--build", action="store_true", help="Run CMake configure & build after scaffolding")
     parser.add_argument("--package-release", action="store_true", help="Package compiled output into dist/<TITLE_ID>_Windows_x64.zip")
     parser.add_argument("--clean-public", action="store_true", help="Strip copyrighted/local artifacts before release")
@@ -62,6 +64,8 @@ def main():
 
     run_step("09_rsx_shader_scan.py", ["--project", str(out_dir)])
     run_step("04_lift_and_patch.py", ["--project", str(out_dir), "--runtime", args.runtime])
+    if args.enable_rpcn:
+        run_step("12_rpcn_netcode_patch.py", ["--project", str(out_dir), "--spu-threads", str(args.spu_threads)])
 
     scaffold_args = ["--project", str(out_dir), "--runtime", args.runtime]
     if args.build:
