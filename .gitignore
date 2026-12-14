@@ -4,3 +4,7 @@ out_*/
 dist/
 __pycache__/
 *.pyc
+
+# Written at run time: PS2/PSP memory-card saves and the self-test scratch folders
+saves/
+*/tests/_selftest_tmp/
