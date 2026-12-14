@@ -248,6 +248,28 @@ def main():
     ])
     assert bad.returncode != 0, "13_np_online.py accepted a server with shell characters"
 
+    # The same folder run again without --online: config.toml loses [network], and the earlier
+    # run's run_online.bat stays in the folder but must not go into the new zip.
+    offline_again = subprocess.run([
+        sys.executable, str(ROOT / "ps3_autotoolkit.py"),
+        "--input", str(game_dir), "--out", str(online_proj), "--package-release",
+    ])
+    assert offline_again.returncode == 0, "Pipeline without --online failed on a reused folder"
+    assert "[network]" not in (online_proj / "config.toml").read_text(encoding="utf-8")
+    names = zipfile.ZipFile(online_proj / "dist" / "TEST99999_Windows_x64.zip").namelist()
+    assert "run_online.bat" not in names, f"stale run_online.bat packaged after a run without --online: {names}"
+
+    # A decrypted ELF given directly, under any name, becomes work/elf/EBOOT.elf for the later steps.
+    named_elf = TEST_ROOT / "my_game.elf"
+    named_elf.write_bytes(build_synthetic_ppu_elf())
+    elf_proj = TEST_ROOT / "out_elf"
+    res = subprocess.run([
+        sys.executable, str(ROOT / "scripts" / "01_ingest_decrypt.py"), "--input", str(named_elf), "--out", str(elf_proj),
+    ])
+    assert res.returncode == 0, "01_ingest_decrypt.py failed on a direct .elf"
+    assert (elf_proj / "work" / "elf" / "EBOOT.elf").exists(), \
+        f"direct .elf not staged as EBOOT.elf: {sorted(p.name for p in (elf_proj / 'work' / 'elf').iterdir())}"
+
     shutil.rmtree(TEST_ROOT)
     print("\n[PASS] PS3 Auto-Toolkit End-to-End Self-Test PASSED (SFO, PPU OPD, LV2 Syscalls, SPU Carver, RSX Shaders, Input/Audio/Audit Scaffolding & Release Zip).")
 

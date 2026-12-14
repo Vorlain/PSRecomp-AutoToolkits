@@ -61,8 +61,14 @@ def build_dashboard(project_dir: Path, exe_path: Path | None = None, out_html: P
     ))
 
     if exe_path is None:
-        exes = list((project_dir / "build").rglob("*.exe")) if (project_dir / "build").exists() else []
-        exe_path = exes[0] if exes else None
+        # The game executable recomp_manifest.json names, not any program under build/
+        # (CMake compiles probe programs under build/CMakeFiles/).
+        manifest = project_dir / "recomp_manifest.json"
+        name = json.loads(manifest.read_text(encoding="utf-8")).get("executable", "") if manifest.exists() else ""
+        build_dir = project_dir / "build"
+        found = sorted((p for p in build_dir.rglob(name) if "CMakeFiles" not in p.relative_to(build_dir).parts),
+                       key=lambda p: len(p.parts)) if name and build_dir.exists() else []
+        exe_path = found[0] if found else None
 
     probe = run_6sec_boot_probe(exe_path, project_dir)
     if probe["ran"]:
