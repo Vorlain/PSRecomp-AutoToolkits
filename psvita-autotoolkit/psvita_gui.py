@@ -6,6 +6,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 def browse_input():
     path = filedialog.askopenfilename(
@@ -66,4 +68,5 @@ ttk.Combobox(f3, textvariable=scale_var, values=["1x", "2x", "3x", "4x"], state=
 tk.Checkbutton(f3, text="Auto-Build", variable=build_var).pack(side="left")
 
 tk.Button(root, text="Generate PS Vita Recompilation", command=run_pipeline, height=2, bg="#0284c7", fg="white").pack(fill="x", padx=12, pady=6)
+recomp_theme.apply(root, "PS Vita Auto-Toolkit", "ARMv7 static recompilation project setup")
 root.mainloop()

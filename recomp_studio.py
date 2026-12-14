@@ -8,6 +8,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 TOOLKIT_MAP = {
     "PS1 (PSX)": ROOT / "psx-autotoolkit" / "psx_autotoolkit.py",
@@ -130,6 +132,7 @@ def launch_gui():
     tk.Button(f2, text="Browse", command=on_pick_out).pack(side="right", padx=(6, 0))
 
     tk.Button(root, text="Launch Auto-Recompilation Pipeline", command=on_run, height=2, bg="#1d4ed8", fg="white").pack(fill="x", padx=12, pady=12)
+    recomp_theme.apply(root, "RecompStudio", "PS1 to PS5: pick a game file or folder; the console is detected for you.")
     root.mainloop()
 
 def main():

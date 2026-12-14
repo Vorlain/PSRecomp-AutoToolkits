@@ -7,6 +7,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 class PS3ToolkitGUI(tk.Tk):
     def __init__(self):
@@ -16,7 +18,7 @@ class PS3ToolkitGUI(tk.Tk):
         self.configure(padx=12, pady=12)
 
         self.in_var = tk.StringVar()
-        self.out_var = tk.StringVar(value=r"D:\PSRecomp-AutoToolkits\Output_Project")
+        self.out_var = tk.StringVar(value=str(ROOT / "out_ps3"))
         self.upd_var = tk.StringVar()
         self.dlc_var = tk.StringVar()
         self.rap_var = tk.StringVar()
@@ -129,4 +131,6 @@ class PS3ToolkitGUI(tk.Tk):
         self._run_cmd(cmd)
 
 if __name__ == "__main__":
-    PS3ToolkitGUI().mainloop()
+    app = PS3ToolkitGUI()
+    recomp_theme.apply(app, "PS3 Auto-Toolkit", "Cell PPU/SPU + RSX static recompilation project setup")
+    app.mainloop()

@@ -6,6 +6,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "common"))
+import recomp_theme  # noqa: E402  (common/recomp_theme.py)
 
 def browse_input():
     path = filedialog.askopenfilename(
@@ -66,4 +68,5 @@ tk.Checkbutton(f3, text="DualSense Haptics", variable=ds_var).pack(side="left", 
 tk.Checkbutton(f3, text="Auto-Build", variable=build_var).pack(side="left")
 
 tk.Button(root, text="Generate PS5 Prospero Re-Link", command=run_pipeline, height=2, bg="#0f172a", fg="white").pack(fill="x", padx=12, pady=6)
+recomp_theme.apply(root, "PS5 Auto-Toolkit", "x86-64 binary re-linking project setup")
 root.mainloop()
