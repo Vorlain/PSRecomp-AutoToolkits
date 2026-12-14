@@ -45,7 +45,7 @@ def link_suprx_modules(proj: Path, meta: dict) -> list[dict]:
 
         mod_stem = "".join(c if c.isalnum() else "_" for c in suprx_path.stem)
         (elf_dir / f"{mod_stem}.elf").write_bytes(elf_bytes)
-        e_entry = struct.unpack("<I", elf_bytes[0x18:0x1C])[0] & ~1u
+        e_entry = struct.unpack("<I", elf_bytes[0x18:0x1C])[0] & ~1
         fn_name = f"suprx_{mod_stem}_entry"
 
         cpp_lines.extend([
@@ -64,7 +64,7 @@ def link_suprx_modules(proj: Path, meta: dict) -> list[dict]:
         "};",
         "",
         "bool vita_suprx_dispatch(uint32_t va, VitaContext& ctx) {",
-        "    auto it = g_suprx_dispatch.find(va & ~1u);",
+        "    auto it = g_suprx_dispatch.find(va & ~1);",
         "    if (it != g_suprx_dispatch.end()) { it->second(ctx); return true; }",
         "    return false;",
         "}",
@@ -139,3 +139,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
