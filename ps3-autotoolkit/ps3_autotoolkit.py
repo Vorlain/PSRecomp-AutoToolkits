@@ -24,7 +24,8 @@ def run_step(script_name: str, args: list[str], log) -> int:
     sys.stdout.flush()
     log.write(banner.encode("utf-8"))
     cmd = [sys.executable, str(SCRIPTS / script_name)] + args
-    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    # UTF-8 output from every step, whatever the console code page: the window and the log read it as UTF-8.
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     for raw in proc.stdout:
         sys.stdout.buffer.write(raw)
@@ -93,29 +94,46 @@ def main():
     parser.add_argument("--package-release", action="store_true", help="Package compiled output into dist/<TITLE_ID>_Windows_x64.zip")
     parser.add_argument("--clean-public", action="store_true", help="Strip copyrighted/local artifacts before release")
     args = parser.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     out_dir = Path(args.out).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     steps = plan_steps(args, out_dir)
     print(PLAN_PREFIX + ", ".join(name for name, _ in steps), flush=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        rec = recomp_projects.RunRecorder(out_dir, "PS3", sys.argv[1:], vars(args), [name for name, _ in steps],
+                                          runtime_pin=ps3_project.runtime_pin(Path(args.runtime)))
+    except OSError as e:
+        print(f"[ERROR] Cannot write to the output folder {out_dir}: {e.strerror or e}")
+        sys.exit(1)
     recomp_projects.register_project(out_dir, "PS3")
-    rec = recomp_projects.RunRecorder(out_dir, "PS3", sys.argv[1:], vars(args), [name for name, _ in steps],
-                                      runtime_pin=ps3_project.runtime_pin(Path(args.runtime)))
     print(f"[PIPELINE] Run #{rec.record['run']}: record {rec.path}", flush=True)
 
-    with open(rec.log_path, "ab") as log:
-        for name, step_args in steps:
-            rec.step_start(name)
-            t0 = time.monotonic()
-            rc = run_step(name, step_args, log)
-            rec.step_end(rc, time.monotonic() - t0)
-            if rc != 0:
-                msg = f"[ERROR] {name} failed with exit code {rc}\n"
-                sys.stdout.write(msg)
-                log.write(msg.encode("utf-8"))
-                rec.finish("failed", failed_step=name)
-                sys.exit(rc)
+    current = None
+    try:
+        with open(rec.log_path, "ab") as log:
+            for name, step_args in steps:
+                current = name
+                rec.step_start(name)
+                t0 = time.monotonic()
+                rc = run_step(name, step_args, log)
+                rec.step_end(rc, time.monotonic() - t0)
+                if rc != 0:
+                    msg = f"[ERROR] {name} failed with exit code {rc}\n"
+                    sys.stdout.write(msg)
+                    log.write(msg.encode("utf-8"))
+                    rec.finish("failed", failed_step=name)
+                    sys.exit(rc)
+    except KeyboardInterrupt:
+        rec.finish("stopped", failed_step=current)
+        print(f"\n[PIPELINE] Stopped during {current}.")
+        sys.exit(130)
+    except SystemExit:
+        raise
+    except BaseException:
+        rec.finish("failed", failed_step=current)  # the record must not say "running" after the pipeline is gone
+        raise
 
     rec.finish("ok")
     if args.clean_public:

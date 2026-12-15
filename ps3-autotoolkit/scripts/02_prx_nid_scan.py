@@ -13,8 +13,8 @@ def load_nid_db(db_path: Path) -> dict:
 
 def scan_elf_imports(elf_path: Path, nid_db: dict) -> list[dict]:
     data = elf_path.read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
-        print(f"[WARN] {elf_path.name} is not a 64-bit Big-Endian PS3 ELF.")
+    if len(data) < 0x40 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
+        print(f"[WARN] {elf_path.name} is not a complete 64-bit Big-Endian PS3 ELF; skipped.")
         return []
 
     e_phoff = struct.unpack(">Q", data[0x20:0x28])[0]
@@ -23,6 +23,8 @@ def scan_elf_imports(elf_path: Path, nid_db: dict) -> list[dict]:
     segments = []
     for i in range(e_phnum):
         off = e_phoff + i * e_phentsize
+        if off + 56 > len(data):
+            break
         p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack(
             ">IIQQQQQQ", data[off:off + 56]
         )

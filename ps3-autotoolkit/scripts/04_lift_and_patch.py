@@ -229,6 +229,14 @@ def main():
     finder = runtime / "tools" / "find_functions.py"
     lifter = runtime / "tools" / "ppu_lifter.py"
 
+    head = eboot_elf.read_bytes()[:0x40]
+    if len(head) < 0x40 or head[:4] != b"\x7fELF":
+        print(f"[ERROR] {eboot_elf} is not a complete ELF file; nothing to lift.")
+        sys.exit(1)
+    if not lifter.exists():
+        print(f"[WARN] ps3recomp's lifter was not found at {lifter}: function bodies will be empty. "
+              "Fetch it with: git submodule update --init ps3-autotoolkit/runtime")
+
     funcs = discover_ppu_functions_cfg(eboot_elf)
     if finder.exists():
         print("[LIFT] Merging external find_functions.py with built-in CFG + switch solver...")

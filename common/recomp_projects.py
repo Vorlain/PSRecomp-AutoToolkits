@@ -17,6 +17,8 @@ import json
 import os
 import re
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -49,11 +51,24 @@ def settings_dir() -> Path:
 
 
 def _write_json(path: Path, data) -> None:
-    """Write through a temporary file, so a reader never sees half a file."""
+    """Write through a temporary file, so a reader never sees half a file. Each writer has its own temporary
+    file, and the swap is retried briefly: on Windows it fails while another program has the file open."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2))
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def _read_json(path: Path, default):
@@ -173,7 +188,10 @@ class RunRecorder:
     def _save(self) -> None:
         if not self.path.parent.is_dir():
             return  # --clean-public removed .recomp/ during the run: it holds local paths
-        _write_json(self.path, self.record)
+        try:
+            _write_json(self.path, self.record)
+        except OSError as e:  # the record is a convenience: never stop a pipeline over it
+            print(f"[NOTE] Could not update the run record {self.path}: {e}")
 
     def step_start(self, name: str) -> None:
         self.record["steps"].append({"name": name, "started": now_iso(), "seconds": None, "rc": None})
