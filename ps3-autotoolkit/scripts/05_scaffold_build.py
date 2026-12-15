@@ -71,6 +71,11 @@ def main():
     print("[OK] Scaffolded CMakeLists.txt, Input, Audio, RSX Render Audit, Auto Fault Logger, RecompLauncher manifest & GitHub CI.")
 
     if args.build:
+        missing = [tool for tool in ("cmake", "ninja") if shutil.which(tool) is None]
+        if missing:
+            print(f"[ERROR] --build needs {' and '.join(missing)} on PATH. Install CMake and Ninja "
+                  "(and a C++ compiler), or run without --build.")
+            sys.exit(1)
         build_dir = proj / "build"
         # Ninja is a single-configuration generator: the build type is chosen when
         # configuring (--config only matters to multi-configuration generators).

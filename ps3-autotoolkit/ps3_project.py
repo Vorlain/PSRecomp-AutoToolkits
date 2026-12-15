@@ -44,12 +44,42 @@ def _json(path: Path, default):
 
 
 def runtime_pin(runtime: Path | None = None) -> str:
-    runtime = runtime or ROOT / "runtime"
+    """The commit of the ps3recomp checkout, or "" when there is none. An empty runtime/ (submodule not
+    fetched) has no .git of its own, and git would otherwise answer with the toolkit's own commit."""
+    runtime = Path(runtime or ROOT / "runtime")
+    if not (runtime / ".git").exists():
+        return ""
     try:
-        res = subprocess.run(["git", "-C", str(runtime), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        res = subprocess.run(["git", "-C", str(runtime), "rev-parse", "--show-toplevel", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return res.stdout.strip() if res.returncode == 0 else ""
+    out = res.stdout.split()
+    if res.returncode != 0 or len(out) != 2 or Path(out[0]).resolve() != runtime.resolve():
+        return ""
+    return out[1]
+
+
+# Options whose value is a local path or a personal name: an agent prompt shows the option, not the value.
+PRIVATE_OPTIONS = {"--input", "-i", "--out", "-o", "--update", "-u", "--dlc", "-d", "--rap", "-r",
+                   "--runtime", "--psnr-server", "--online-id"}
+
+
+def public_options(argv: list[str]) -> str:
+    """The run's command-line options with paths and names left out, safe to paste into an agent."""
+    out, hide_next = [], False
+    for a in argv:
+        if hide_next:
+            out.append("<given>")
+            hide_next = False
+        elif a in PRIVATE_OPTIONS:
+            out.append(a)
+            hide_next = True
+        elif "=" in a and a.split("=", 1)[0] in PRIVATE_OPTIONS:
+            out.append(a.split("=", 1)[0] + "=<given>")
+        else:
+            out.append(a)
+    return " ".join(out)
 
 
 # ---- what an input is -------------------------------------------------------------------
@@ -212,7 +242,7 @@ def agent_prompt(project: Path, run: int | None = None) -> str:
             lines.append(f"Run #{rec['run']} finished{took}.")
         else:
             lines.append(f"Run #{rec['run']} did not finish ({status}).")
-        lines.append(f"Options: {' '.join(rec.get('argv') or []) or '(defaults)'}")
+        lines.append(f"Options: {public_options(rec.get('argv') or []) or '(defaults)'}")
         done = [st["name"] for st in rec.get("steps", []) if st.get("rc") == 0]
         lines.append(f"Steps that passed: {', '.join(done) or 'none'}")
     reached = [k for k in STAGES if s["stages"][k]] or ["nothing yet"]
@@ -300,6 +330,8 @@ def _print(data, as_json: bool, text: str):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):  # game titles and paths print on any Windows console code page
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Status of PS3 toolkit projects, for people and coding agents")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("list"); p.add_argument("--json", action="store_true")

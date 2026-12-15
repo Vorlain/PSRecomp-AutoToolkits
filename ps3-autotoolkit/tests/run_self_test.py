@@ -175,6 +175,37 @@ def check_run_records(out_proj: Path, game_dir: Path):
     assert "Run #2 failed at 01_ingest_decrypt.py" in prompt and "Input path does not exist" in prompt, prompt
     assert "do not help decrypt" in prompt, "agent prompt lacks the game-data rule"
 
+    # The agent prompt names the options but leaves out paths and names.
+    options = next(line for line in prompt.splitlines() if line.startswith("Options:"))
+    assert options == "Options: --input <given> --out <given>", options
+    sys.path.insert(0, str(ROOT))
+    import ps3_project
+    assert ps3_project.public_options(["--out=/home/x/p", "--online-id", "me", "--build"]) == \
+        "--out=<given> --online-id <given> --build"
+    # An empty runtime/ folder is not a ps3recomp checkout: no pin, not the toolkit's own commit.
+    empty_rt = TEST_ROOT / "empty_runtime"
+    empty_rt.mkdir()
+    assert ps3_project.runtime_pin(empty_rt) == "", "runtime pin taken from the enclosing repository"
+
+    # Inputs with nothing to recompile fail at the first step with one [ERROR] line, not [DONE].
+    for name, data in (("empty.elf", b""), ("short.elf", b"\x7fELF\x02\x02\x01" + bytes(0x20)),
+                       ("noise.bin", b"not a ps3 file")):
+        bad_in = TEST_ROOT / name
+        bad_in.write_bytes(data)
+        res = subprocess.run([sys.executable, str(ROOT / "ps3_autotoolkit.py"), "--input", str(bad_in),
+                              "--out", str(TEST_ROOT / f"out_{name}")], capture_output=True, text=True)
+        assert res.returncode != 0 and "No PS3 executable found" in res.stdout, (name, res.stdout[-800:])
+        assert "Traceback" not in res.stdout + res.stderr, (name, res.stdout[-800:])
+
+    # --build without CMake on PATH: a clear error before anything runs.
+    no_tools = TEST_ROOT / "no_tools"
+    no_tools.mkdir()
+    res = subprocess.run([sys.executable, str(ROOT / "scripts" / "05_scaffold_build.py"), "--project", str(out_proj),
+                          "--runtime", str(ROOT / "runtime"), "--build"],
+                         capture_output=True, text=True, env=dict(os.environ, PATH=str(no_tools)))
+    assert res.returncode == 1 and "--build needs cmake" in res.stdout and "Traceback" not in res.stderr, \
+        res.stdout[-800:] + res.stderr[-800:]
+
     # --clean-public leaves no run history (it holds local paths) and no AGENTS.md behind.
     public = TEST_ROOT / "out_public"
     res = subprocess.run([sys.executable, str(ROOT / "ps3_autotoolkit.py"), "--input", str(game_dir),

@@ -203,6 +203,20 @@ def collect_pkgs(paths: list[str]) -> list[Path]:
             result.extend(sorted(p.rglob("*.pkg")))
     return result
 
+def usable_elfs(work_elf: Path) -> list[Path]:
+    """ELF files in work/elf/ with at least a complete ELF header: the later steps have something to read."""
+    found = []
+    for p in sorted(work_elf.glob("*.elf")):
+        try:
+            with open(p, "rb") as f:
+                head = f.read(0x40)
+        except OSError:
+            continue
+        if len(head) == 0x40 and head[:4] == b"\x7fELF":
+            found.append(p)
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
@@ -216,6 +230,9 @@ def main():
     src = Path(args.input).resolve()
     if not src.exists():
         print(f"[ERROR] Input path does not exist: {src}")
+        sys.exit(1)
+    if not os.access(src, os.R_OK):
+        print(f"[ERROR] Cannot read the input (check its permissions): {src}")
         sys.exit(1)
 
     out = Path(args.out).resolve()
@@ -272,6 +289,11 @@ def main():
                 print(f"[ERROR] Extracting PS3_GAME from {src.name} failed (exit code {res.returncode}).")
                 sys.exit(1)
             sfo_meta = process_ps3_game_dir(iso_stage / "PS3_GAME", work_elf, label="BASE")
+
+    if not usable_elfs(work_elf):
+        print(f"[ERROR] No PS3 executable found in {src.name}. Give a PS3_GAME folder, a .pkg, an .iso, "
+              "or a decrypted EBOOT (.elf or .bin); the toolkit includes no decryption tools.")
+        sys.exit(1)
 
     update_pkgs = collect_pkgs(args.update)
     applied_updates = []

@@ -60,7 +60,7 @@ LV2_SYSCALL_NAMES = {
 
 def scan_lv2_syscalls(elf_path: Path) -> list[dict]:
     data = elf_path.read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
+    if len(data) < 0x40 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 2:
         return []
 
     e_phoff = struct.unpack(">Q", data[0x20:0x28])[0]
@@ -69,6 +69,8 @@ def scan_lv2_syscalls(elf_path: Path) -> list[dict]:
     found = {}
     for i in range(e_phnum):
         off = e_phoff + i * e_phentsize
+        if off + 56 > len(data):
+            break
         p_type, p_flags, p_offset, p_vaddr, _, p_filesz, _, _ = struct.unpack(">IIQQQQQQ", data[off:off + 56])
         if p_type != 1 or not (p_flags & 1):  # PT_LOAD + PF_X
             continue

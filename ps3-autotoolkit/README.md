@@ -80,7 +80,7 @@ Common options (see `--help` for all): `--update`, `--dlc` and `--rap` add title
 
 - **New run**: the inputs and options, with a tooltip on each. It shows what the toolkit sees in the input (title ID, kind), and which tools it found (ps3recomp runtime, CMake, Ninja, a compiler, 7-Zip). While the pipeline runs, it shows each step's result and time next to the log. **Stop** ends the run and everything it started. **Copy command** gives the same run as a command line.
 - **Projects**: one card per output folder, with the stages reached (scanned, lifted, built, packaged), what the scans found, and the last run.
-- **Run history**: every run of a project, with its options, the step it failed at and the first error line. **Use these options** fills in a new run. **Copy agent prompt** copies a prompt for a coding agent: the run's options, the step it reached, the first error, the last log lines and the next milestone. No game files are included.
+- **Run history**: every run of a project, with its options, the step it failed at and the first error line. **Use these options** fills in a new run. **Copy agent prompt** copies a prompt for a coding agent: the run's options, the step it reached, the first error, the last log lines and the next milestone. No game files are included, and the options show which paths were given, not the paths themselves.
 
 ![Projects page: a card per project with its stages, counts and last run](../docs/images/ps3_projects.png)
 
