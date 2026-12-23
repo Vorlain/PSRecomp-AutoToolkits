@@ -84,7 +84,7 @@ if __name__ == '__main__':
     elf = os.path.join(out, 'ge_test.elf')
     make_ge_test_elf(elf)
     exe = build_project(elf, out, bpr=bpr)
-    res = subprocess.run([exe, '--headless'], cwd=out)
+    res = subprocess.run([exe, '--headless'], cwd=out, timeout=60)   # a loop that never ends fails too
     got = res.returncode & 0xFFFFFFFF
-    assert got == EXPECTED, f'Expected 0x{EXPECTED:08X} (callback token + arg << 24 | pixel), got 0x{got:08X}'
+    assert got == EXPECTED, f'Expected 0x{EXPECTED:08X} (callback token + arg, summed over {RUNS} runs, << 24 | pixel), got 0x{got:08X}'
     print(f'[PASS] GE: sprite drawn into VRAM and finish callback run (0x{got:08X})')
