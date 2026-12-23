@@ -1,0 +1,99 @@
+import os, sys, struct, subprocess
+from run_ge_test import (build_project, make_elf, i_type, r_type, addiu, bne, lw, sw, jal, li,
+                         FIN, EXIT, DATA, A0, A1, V0, T0, T1, T2, SP, RA, JR_RA, NOP)
+
+# A synthetic game that runs one case per instruction or branch form. Each case leaves its result in v0;
+# the first wrong one ends the game with its number (from 1) as the exit code, and PASS means all were right.
+PASS, T8, T9 = 0x600D, 24, 25
+
+def bits(x): return struct.unpack('<I', struct.pack('<f', x))[0]
+def spec3(rs, rt, rd, fn, sa): return (0x1F << 26) | r_type(rs, rt, rd, fn, sa)
+def cop1(fmt, ft, fs, fd=0, fn=0): return (0x11 << 26) | (fmt << 21) | (ft << 16) | (fs << 11) | (fd << 6) | fn
+def mtc1(rt, fs): return cop1(0x04, rt, fs)
+def mfc1(rt, fs): return cop1(0x00, rt, fs)
+def f_args(a, b=0): return li(T0, a) + [mtc1(T0, 1)] + li(T1, b) + [mtc1(T1, 2)]                 # f1 = a, f2 = b, as bits
+
+def alu(fn, a, b): return li(T0, a) + li(T1, b) + [r_type(T0, T1, V0, fn)]                          # v0 = a op b
+def muldiv(fn, a, b, get): return li(T0, a) + li(T1, b) + [r_type(T0, T1, 0, fn), r_type(0, 0, V0, get)]
+def fpu(fn, a, b=0, fmt=0x10): return f_args(a, b) + [cop1(fmt, 2, 1, 3, fn), mfc1(V0, 3)]          # v0 = bits of f1 op f2
+def cvt_w(x, mode): return li(T2, mode) + [cop1(0x06, T2, 31)] + fpu(0x24, bits(x)) + [cop1(0x06, 0, 31)]
+# v0 = 1 (the delay slot) + 0x10 (the code a taken branch skips) + 0x100 (its target)
+def branch(setup, word): return setup + [addiu(V0, 0, 0), word, addiu(V0, V0, 1), addiu(V0, V0, 0x10), addiu(V0, V0, 0x100)]
+
+MFHI, MFLO, HI_BIT = 0x10, 0x12, 0x80000000
+NEG = lambda v: -v & 0xFFFFFFFF
+# The store keeps g++ from working the division out itself, where it would not trap.
+div_overflow = li(T0, HI_BIT) + li(T1, NEG(1)) + li(T2, DATA) + [sw(T1, 0, T2), r_type(T0, T1, 0, 0x1A)]
+CASES = [
+    ('mult lo', muldiv(0x18, NEG(3), 5, MFLO), NEG(15)), ('mult hi', muldiv(0x18, NEG(3), 5, MFHI), NEG(1)),
+    ('multu lo', muldiv(0x19, NEG(3), 5, MFLO), NEG(15)), ('multu hi', muldiv(0x19, NEG(3), 5, MFHI), 4),
+    ('div lo', muldiv(0x1A, NEG(7), 2, MFLO), NEG(3)), ('div hi', muldiv(0x1A, NEG(7), 2, MFHI), NEG(1)),
+    ('divu lo', muldiv(0x1B, NEG(7), 2, MFLO), 0x7FFFFFFC), ('divu hi', muldiv(0x1B, NEG(7), 2, MFHI), 1),
+    ('div overflow lo', div_overflow + [r_type(0, 0, V0, MFLO)], HI_BIT), ('div overflow hi', div_overflow + [r_type(0, 0, V0, MFHI)], 0),
+    ('mthi', li(T0, 77) + [r_type(T0, 0, 0, 0x11), r_type(0, 0, V0, MFHI)], 77),
+    ('mtlo', li(T0, 78) + [r_type(T0, 0, 0, 0x13), r_type(0, 0, V0, MFLO)], 78),
+    ('sllv', alu(0x04, 36, 0x80000001), 0x10), ('srlv', alu(0x06, 36, 0x80000001), 0x08000000),    # 36 & 31 = 4
+    ('srav', alu(0x07, 36, 0x80000001), 0xF8000000),
+    ('max', alu(0x2C, NEG(1), 1), 1), ('min', alu(0x2D, NEG(1), 1), NEG(1)),
+    ('sltiu', li(T0, 5) + [i_type(0x0B, T0, V0, -1)], 1), ('slti', li(T0, 5) + [i_type(0x0A, T0, V0, -1)], 0),
+    ('ins', li(V0, 0x11223344) + li(T0, 0xAB) + [spec3(T0, V0, 15, 0x04, 8)], 0x1122AB44),
+    ('seh', li(T0, 0x18000) + [spec3(0, T0, V0, 0x20, 0x18)], 0xFFFF8000),
+    ('wsbh', li(T0, 0x11223344) + [spec3(0, T0, V0, 0x20, 0x02)], 0x22114433),
+    ('wsbw', li(T0, 0x11223344) + [spec3(0, T0, V0, 0x20, 0x03)], 0x44332211),
+    ('add.s', fpu(0x00, bits(2.25), bits(1.5)), bits(3.75)), ('sub.s', fpu(0x01, bits(2.25), bits(1.5)), bits(0.75)),
+    ('mul.s', fpu(0x02, bits(2.25), bits(1.5)), bits(3.375)), ('div.s', fpu(0x03, bits(6.75), bits(1.5)), bits(4.5)),
+    ('sqrt.s', fpu(0x04, bits(6.25)), bits(2.5)), ('abs.s', fpu(0x05, bits(-2.25)), bits(2.25)),
+    ('mov.s', fpu(0x06, bits(5.5)), bits(5.5)), ('neg.s', fpu(0x07, bits(2.25)), bits(-2.25)),
+    ('cvt.s.w', fpu(0x20, NEG(3), fmt=0x14), bits(-3.0)),
+    ('cvt.w.s nearest', cvt_w(3.5, 0), 4), ('cvt.w.s to zero', cvt_w(-3.5, 1), NEG(3)),
+    ('cvt.w.s up', cvt_w(3.25, 2), 4), ('cvt.w.s down', cvt_w(-3.25, 3), NEG(4)),
+    ('cfc1', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 3),
+    ('lwc1, swc1', li(T1, DATA) + li(T0, 0x12345678) + [sw(T0, 0, T1), i_type(0x31, T1, 4, 0), i_type(0x39, T1, 4, 4), lw(V0, 4, T1)], 0x12345678),
+    ('jalr', li(T9, FIN) + [r_type(T9, 0, RA, 0x09), addiu(A1, 0, 1)], 8),
+]
+for name, fn, wants in (('c.eq.s', 0x32, (0, 1, 0)), ('c.lt.s', 0x3C, (1, 0, 0)), ('c.le.s', 0x3E, (1, 1, 0))):
+    for a, want in zip((1.0, 2.0, 3.0), wants):                                                      # a against 2.0
+        for tf in (0, 1):                                                                            # bc1f, bc1t
+            CASES.append((f'{name} {a} 2.0, bc1{"ft"[tf]}', branch(f_args(bits(a), bits(2.0)) + [cop1(0x10, 2, 1, 0, fn)], cop1(0x08, tf, 0, 0, 2)),
+                          0x101 if want == tf else 0x111))
+f1_is_0 = [mtc1(T0, 1), mtc1(0, 2), cop1(0x10, 2, 1, 0, 0x32)]
+for name, word, yes, no, setup in (
+        ('bltz', i_type(0x01, T0, 0, 2), NEG(1), 0, []), ('bgez', i_type(0x01, T0, 1, 2), 0, NEG(1), []),
+        ('beql', i_type(0x14, T0, 0, 2), 0, 1, []), ('bnel', i_type(0x15, T0, 0, 2), 1, 0, []),
+        ('blezl', i_type(0x16, T0, 0, 2), 0, 1, []), ('bgtzl', i_type(0x17, T0, 0, 2), 1, 0, []),
+        ('bltzl', i_type(0x01, T0, 2, 2), NEG(1), 0, []), ('bgezl', i_type(0x01, T0, 3, 2), 0, NEG(1), []),
+        ('bc1fl', cop1(0x08, 2, 0, 0, 2), 1, 0, f1_is_0), ('bc1tl', cop1(0x08, 3, 0, 0, 2), 0, 1, f1_is_0)):
+    CASES.append((name + ' taken', branch(li(T0, yes) + setup, word), 0x101))
+    CASES.append((name + ' not taken', branch(li(T0, no) + setup, word), 0x110 if name[-1] == 'l' else 0x111))
+
+# Functions the cases call, at FIN. An instruction that lowers sp starts a function, as does a jal's target.
+FUNCS, at = [], {}
+def func(name, words): at[name] = FIN + len(FUNCS) * 4; FUNCS.extend(words)
+func('frame', [addiu(SP, SP, -16), addiu(V0, A1, 7), JR_RA, addiu(SP, SP, 16)])                       # v0 = a1 + 7
+# Returns 11 early if a1 is 0, else 22. The word between is data: as an ins, its last bit is below its first.
+func('early', [bne(A1, 0, 4), NOP, JR_RA, addiu(V0, 0, 11), spec3(0, 0, 0, 0x04, 5), JR_RA, addiu(V0, 0, 22)])
+func('late sp', [addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, V0, 6), JR_RA, addiu(SP, SP, 16)])   # two functions to the generator
+func('jr', li(T0, at['frame']) + [r_type(T0, 0, 0, 0x08), addiu(T0, 0, 0)])                          # the delay slot clears the target
+func('branch out', [i_type(0x04, 0, 0, -(len(FUNCS) + 1)), addiu(A1, 0, 9)])                         # beq to frame
+def run(name, a1=0): return [addiu(V0, 0, 0), jal(at[name]), addiu(A1, 0, a1)]
+CASES += [('return before a branch target', run('early'), 11), ('branch past a return', run('early', 1), 22),
+          ('sp lowered after the first instruction', run('late sp'), 11), ('jr to a function', run('jr', 2), 9),
+          ('branch to another function', run('branch out'), 16)]
+
+def game_code():
+    checks = [words + li(T8, want) for _, words, want in CASES]
+    total, code = sum(len(c) + 2 for c in checks) + 2, []          # + 2: the li of PASS
+    for n, c in enumerate(checks, 1):
+        code += c
+        code += [bne(V0, T8, total - len(code) - 1), addiu(A0, 0, n)]
+    return code + li(A0, PASS) + [jal(EXIT), NOP, JR_RA, NOP], FUNCS
+
+if __name__ == '__main__':
+    out = os.path.join(os.path.dirname(__file__), '..', 'build', 'insn_test')
+    os.makedirs(out, exist_ok=True)
+    elf = os.path.join(out, 'insn_test.elf')
+    make_elf(elf, *game_code())
+    exe = build_project(elf, out)
+    got = subprocess.run([exe, '--headless'], cwd=out, timeout=60).returncode & 0xFFFFFFFF
+    assert got == PASS, f'Wrong result: {CASES[got - 1][0]}' if 1 <= got <= len(CASES) else f'Exit code 0x{got:08X}'
+    print(f'[PASS] {len(CASES)} instruction and branch cases')

@@ -25,7 +25,7 @@ CI runs Python 3.11 on Windows and Ubuntu. Run the checks for the part you chang
 | Any Python file | `python -m compileall -q .` | any |
 | `ps3-autotoolkit/` | `python ps3-autotoolkit/tests/run_self_test.py` | Windows, Linux |
 | PS1, PS Vita, PS4, PS5 toolkits | the end-to-end commands in `.github/workflows/psx.yml`, `psvita.yml`, `ps4.yml`, `ps5.yml` | Windows, Linux |
-| `psp-autotoolkit/` | `python psp-autotoolkit/tests/run_self_test.py` and `python psp-autotoolkit/tests/run_ge_test.py` (need `g++`) | Windows (the runtime uses `windows.h`) |
+| `psp-autotoolkit/` | `python psp-autotoolkit/tests/run_self_test.py`, `python psp-autotoolkit/tests/run_insn_test.py` and `python psp-autotoolkit/tests/run_ge_test.py` (need `g++`) | Windows (the runtime uses `windows.h`) |
 | `ps2-autotoolkit/ps2_cpp/` | `cmake -S ps2-autotoolkit/ps2_cpp -B build/ps2 && cmake --build build/ps2` | Windows (the runtime includes `windows.h`) |
 
 A fix should come with a test that fails without it, where the toolkit has a test to extend. In the pull request, say what you ran and on which system, and what you could not test.

@@ -115,117 +115,6 @@ class PspElfRecompiler:
                     funcs.add(pc)
         return sorted(funcs)
 
-    def lift_insn(self, pc, word):
-        op, rs, rt, rd, sa, fn = (word >> 26) & 0x3F, (word >> 21) & 0x1F, (word >> 16) & 0x1F, (word >> 11) & 0x1F, (word >> 6) & 0x1F, word & 0x3F
-        imm, simm = word & 0xFFFF, sext16(word & 0xFFFF)
-        if word == 0: return '/* nop */'  # not //: a branch writes its delay slot and the jump on one line
-        if op == 0x00:
-            tbl = {
-                0x00: f'cpu.set({rd}, cpu.r[{rt}] << {sa});',
-                0x02: f'cpu.set({rd}, cpu.r[{rt}] >> {sa});',
-                0x03: f'cpu.set({rd}, (uint32_t)((int32_t)cpu.r[{rt}] >> {sa}));',
-                0x0A: f'if (cpu.r[{rt}] == 0) cpu.set({rd}, cpu.r[{rs}]);',
-                0x0B: f'if (cpu.r[{rt}] != 0) cpu.set({rd}, cpu.r[{rs}]);',
-                0x0C: f'cpu.syscall({(word >> 6) & 0xFFFFF}u);',
-                0x10: f'cpu.set({rd}, cpu.hi);', 0x11: f'cpu.hi = cpu.r[{rs}];',
-                0x12: f'cpu.set({rd}, cpu.lo);', 0x13: f'cpu.lo = cpu.r[{rs}];',
-                0x20: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);', 0x21: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);',
-                0x22: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);', 0x23: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);',
-                0x24: f'cpu.set({rd}, cpu.r[{rs}] & cpu.r[{rt}]);', 0x25: f'cpu.set({rd}, cpu.r[{rs}] | cpu.r[{rt}]);',
-                0x26: f'cpu.set({rd}, cpu.r[{rs}] ^ cpu.r[{rt}]);', 0x27: f'cpu.set({rd}, ~(cpu.r[{rs}] | cpu.r[{rt}]));',
-                0x2A: f'cpu.set({rd}, ((int32_t)cpu.r[{rs}] < (int32_t)cpu.r[{rt}]) ? 1u : 0u);',
-                0x2B: f'cpu.set({rd}, (cpu.r[{rs}] < cpu.r[{rt}]) ? 1u : 0u);',
-            }
-            if fn in tbl: return tbl[fn]
-        if op == 0x1F and fn == 0x00: return f'cpu.set({rt}, (cpu.r[{rs}] >> {sa}) & 0x{(1 << (rd + 1)) - 1:X}u);'
-        if op == 0x1F and fn == 0x20 and sa == 0x10: return f'cpu.set({rd}, (uint32_t)(int32_t)(int8_t)cpu.r[{rt}]);'
-        if op == 0x1F and fn == 0x20 and sa == 0x18: return f'cpu.set({rd}, (uint32_t)(int32_t)(int16_t)cpu.r[{rt}]);'
-        imm_tbl = {
-            0x08: f'cpu.set({rt}, cpu.r[{rs}] + (uint32_t)({simm}));', 0x09: f'cpu.set({rt}, cpu.r[{rs}] + (uint32_t)({simm}));',
-            0x0C: f'cpu.set({rt}, cpu.r[{rs}] & 0x{imm:04X}u);', 0x0D: f'cpu.set({rt}, cpu.r[{rs}] | 0x{imm:04X}u);',
-            0x0E: f'cpu.set({rt}, cpu.r[{rs}] ^ 0x{imm:04X}u);', 0x0F: f'cpu.set({rt}, 0x{imm:04X}0000u);',
-            0x20: f'cpu.set({rt}, (uint32_t)(int32_t)(int8_t)cpu.read8(cpu.r[{rs}] + ({simm})));',
-            0x21: f'cpu.set({rt}, (uint32_t)(int32_t)(int16_t)cpu.read16(cpu.r[{rs}] + ({simm})));',
-            0x23: f'cpu.set({rt}, cpu.read32(cpu.r[{rs}] + ({simm})));',
-            0x24: f'cpu.set({rt}, cpu.read8(cpu.r[{rs}] + ({simm})));', 0x25: f'cpu.set({rt}, cpu.read16(cpu.r[{rs}] + ({simm})));',
-            0x28: f'cpu.write8(cpu.r[{rs}] + ({simm}), (uint8_t)cpu.r[{rt}]);',
-            0x29: f'cpu.write16(cpu.r[{rs}] + ({simm}), (uint16_t)cpu.r[{rt}]);',
-            0x2B: f'cpu.write32(cpu.r[{rs}] + ({simm}), cpu.r[{rt}]);',
-        }
-        return imm_tbl.get(op, f'/* op=0x{op:02X} word=0x{word:08X} @ 0x{pc:08X} */')
-
-    def generate(self, out_dir):
-        os.makedirs(out_dir, exist_ok=True)
-        funcs = self.discover_functions()
-        func_set, ranges, mem_meta = set(funcs), self._code_ranges(), []
-        for idx, (sv, fsz, msz, soff) in enumerate(self.segments):
-            open(os.path.join(out_dir, f'seg_{idx}.bin'), 'wb').write(self.data[soff:soff + fsz])
-            mem_meta.append((f'seg_{idx}.bin', sv, fsz, msz))
-
-        with open(os.path.join(out_dir, 'recompiled_game.h'), 'w', encoding='utf-8') as h:
-            h.write(f'#pragma once\n#include "psp_runtime.h"\nconstexpr uint32_t PSP_GAME_ENTRY = 0x{self.entry:08X}u;\nconstexpr uint32_t PSP_GAME_GP = 0x{self.gp:08X}u;\nvoid psp_register_game_symbols(PspRuntime& rt);\n')
-            for fa in funcs: h.write(f'void sub_{fa:08X}(PspCpu& cpu);\n')
-
-        with open(os.path.join(out_dir, 'recompiled_game.cpp'), 'w', encoding='utf-8') as c:
-            c.write('#include "recompiled_game.h"\nvoid psp_register_game_symbols(PspRuntime& rt) {\n')
-            for fn, sv, fsz, msz in mem_meta: c.write(f'    rt.load_segment("{fn}", 0x{sv:08X}u, 0x{fsz:X}u, 0x{msz:X}u);\n')
-            for spc, (lib, nid, name) in sorted(self.imports.items()): c.write(f'    rt.register_import(0x{spc:08X}u, "{lib}", "{nid}", "{name}");\n')
-            for fa in funcs: c.write(f'    rt.register_func(0x{fa:08X}u, &sub_{fa:08X});\n')
-            c.write('}\n')
-            for idx, fa in enumerate(funcs):
-                end_pc = funcs[idx + 1] if idx + 1 < len(funcs) else (fa + 0x4000)
-                for rs_a, re_a in ranges:
-                    if rs_a <= fa < re_a: end_pc = min(end_pc, re_a); break
-                c.write(f'void sub_{fa:08X}(PspCpu& cpu) {{\n')
-                pc = fa
-                while pc < end_pc and pc not in self.imports:
-                    w = self._read_u32(pc)
-                    op, rs, rt, fn, simm = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, w & 0x3F, sext16(w & 0xFFFF)
-                    c.write(f'L_{pc:08X}:\n')
-                    if op == 0x02:
-                        tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    ' + (f'goto L_{tgt:08X};\n' if fa <= tgt < end_pc else f'cpu.jump(0x{tgt:08X}u); return;\n'))
-                        pc += 8; continue
-                    if op == 0x03:
-                        tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
-                        call_s = f'cpu.call_import(0x{tgt:08X}u);' if tgt in self.imports else (f'sub_{tgt:08X}(cpu);' if tgt in func_set else f'cpu.call(0x{tgt:08X}u);')
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    cpu.r[31] = 0x{pc + 8:08X}u;\n    {call_s}\n')
-                        pc += 8; continue
-                    if op == 0x00 and fn == 0x08:
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    ' + ('return;\n' if rs == 31 else f'cpu.jump(cpu.r[{rs}]); return;\n'))
-                        pc += 8; break
-                    if op in (0x04, 0x05, 0x06, 0x07, 0x01):
-                        tgt = (pc + 4 + (simm << 2)) & 0xFFFFFFFF
-                        cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op, f'((int32_t)cpu.r[{rs}] {"<" if rt == 0 else ">="} 0)')
-                        c.write(f'    {{ bool take = {cond}; {self.lift_insn(pc + 4, self._read_u32(pc + 4))} if (take) goto L_{tgt:08X}; }}\n')
-                        pc += 8; continue
-                    c.write(f'    {self.lift_insn(pc, w)}\n'); pc += 4
-                c.write('}\n')
-        return len(funcs), len(self.imports)
-
-if __name__ == '__main__':
-    rec = PspElfRecompiler(sys.argv[1])
-    nf, ni = rec.generate(sys.argv[2])
-    print(f'[PSPRecomp] Lifted {nf} functions and {ni} Sony OS imports -> {sys.argv[2]}')
-
-    def _code_ranges(self):
-        r = [(a, a + sz) for s, (a, o, sz) in self.sections.items() if s in ('.text', '.init', '.fini') and sz > 0]
-        return sorted(r) if r else sorted([(sv, sv + fsz) for sv, fsz, _, _ in self.segments if fsz > 0])
-
-    def discover_functions(self):
-        funcs, stubs = {self.entry}, set(self.imports.keys())
-        for start, end in self._code_ranges():
-            for pc in range(start, end, 4):
-                if pc in stubs or (pc - 4) in stubs: continue
-                w = self._read_u32(pc)
-                op = (w >> 26) & 0x3F
-                if op == 0x03:
-                    t = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
-                    if t not in stubs: funcs.add(t)
-                elif op == 0x09 and ((w >> 21) & 0x1F) == 29 and ((w >> 16) & 0x1F) == 29 and sext16(w & 0xFFFF) < 0:
-                    funcs.add(pc)
-        return sorted(funcs)
-
     def lift_insn(self, pc, w):
         op, rs, rt, rd, sa, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, (w >> 6) & 0x1F, w & 0x3F
         imm, simm = w & 0xFFFF, sext16(w & 0xFFFF)
@@ -244,7 +133,7 @@ if __name__ == '__main__':
                 0x12: f'cpu.set({rd}, cpu.lo);', 0x13: f'cpu.lo = cpu.r[{rs}];',
                 0x18: f'{{ int64_t p = (int64_t)(int32_t)cpu.r[{rs}] * (int32_t)cpu.r[{rt}]; cpu.lo = (uint32_t)p; cpu.hi = (uint32_t)(p >> 32); }}',
                 0x19: f'{{ uint64_t p = (uint64_t)cpu.r[{rs}] * cpu.r[{rt}]; cpu.lo = (uint32_t)p; cpu.hi = (uint32_t)(p >> 32); }}',
-                0x1A: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = (uint32_t)((int32_t)cpu.r[{rs}] / (int32_t)cpu.r[{rt}]); cpu.hi = (uint32_t)((int32_t)cpu.r[{rs}] % (int32_t)cpu.r[{rt}]); }}',
+                0x1A: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] / (int32_t)cpu.r[{rt}]); cpu.hi = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] % (int32_t)cpu.r[{rt}]); }}',
                 0x1B: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = cpu.r[{rs}] / cpu.r[{rt}]; cpu.hi = cpu.r[{rs}] % cpu.r[{rt}]; }}',
                 0x20: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);', 0x21: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);',
                 0x22: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);', 0x23: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);',
@@ -258,7 +147,7 @@ if __name__ == '__main__':
             if fn in t: return t[fn]
         if op == 0x1F:
             if fn == 0x00: return f'cpu.set({rt}, (cpu.r[{rs}] >> {sa}) & 0x{(1 << (rd + 1)) - 1:X}u);'
-            if fn == 0x04:
+            if fn == 0x04 and rd >= sa:  # else data read as code
                 m = ((1 << ((rd - sa) + 1)) - 1) << sa
                 return f'cpu.set({rt}, (cpu.r[{rt}] & ~0x{m:08X}u) | ((cpu.r[{rs}] << {sa}) & 0x{m:08X}u));'
             if fn == 0x20 and sa == 0x10: return f'cpu.set({rd}, (uint32_t)(int32_t)(int8_t)cpu.r[{rt}]);'
@@ -276,7 +165,7 @@ if __name__ == '__main__':
                     0x02: f'cpu.f[{sa}] = cpu.f[{rd}] * cpu.f[{rt}];', 0x03: f'cpu.f[{sa}] = cpu.f[{rd}] / cpu.f[{rt}];',
                     0x04: f'cpu.f[{sa}] = std::sqrt(cpu.f[{rd}]);', 0x05: f'cpu.f[{sa}] = std::fabs(cpu.f[{rd}]);',
                     0x06: f'cpu.f[{sa}] = cpu.f[{rd}];', 0x07: f'cpu.f[{sa}] = -cpu.f[{rd}];',
-                    0x24: f'cpu.f[{sa}] = std::bit_cast<float>((int32_t)cpu.f[{rd}]);',
+                    0x24: f'{{ float s = cpu.f[{rd}]; uint32_t rm = cpu.fcr31 & 3; cpu.f[{sa}] = std::bit_cast<float>((int32_t)(rm == 0 ? std::nearbyint(s) : rm == 1 ? std::trunc(s) : rm == 2 ? std::ceil(s) : std::floor(s))); }}',
                     0x32: f'cpu.fcond = (cpu.f[{rd}] == cpu.f[{rt}]);', 0x3C: f'cpu.fcond = (cpu.f[{rd}] < cpu.f[{rt}]);',
                     0x3E: f'cpu.fcond = (cpu.f[{rd}] <= cpu.f[{rt}]);',
                 }
@@ -314,6 +203,25 @@ if __name__ == '__main__':
         }
         return imm_t.get(op, f'/* op=0x{op:02X} word=0x{w:08X} @ 0x{pc:08X} */')
 
+    def _branch_target(self, pc, w):
+        op, rs, rt = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F
+        if op == 0x02: return ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+        if op in (0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17) or (op == 0x01 and rt < 4) or (op == 0x11 and rs == 0x08):
+            return (pc + 4 + (sext16(w & 0xFFFF) << 2)) & 0xFFFFFFFF
+        return None
+
+    def _statements(self, fa, end_pc):
+        """Addresses of a function's instructions, without delay slots, and where it runs on to (None after a last jr)."""
+        pcs, last, pc = [], fa, fa
+        while pc < end_pc and pc not in self.imports:
+            w = self._read_u32(pc)
+            op, fn, tgt = (w >> 26) & 0x3F, w & 0x3F, self._branch_target(pc, w)
+            pcs.append(pc)
+            pc += 8 if tgt is not None or op == 0x03 or (op == 0x00 and fn in (0x08, 0x09)) else 4
+            if tgt is not None and tgt < end_pc: last = max(last, tgt)
+            if op == 0x00 and fn == 0x08 and last < pc: return pcs, None  # a jr that no branch goes past
+        return pcs, pc
+
     def generate(self, out_dir):
         os.makedirs(out_dir, exist_ok=True)
         funcs = self.discover_functions()
@@ -337,33 +245,31 @@ if __name__ == '__main__':
                 for rs_a, re_a in ranges:
                     if rs_a <= fa < re_a: end_pc = min(end_pc, re_a); break
                 c.write(f'void sub_{fa:08X}(PspCpu& cpu) {{\n')
-                pc = fa
-                while pc < end_pc and pc not in self.imports:
+                pcs, end = self._statements(fa, end_pc)
+                labels = set(pcs)
+                goto = lambda t: f'goto L_{t:08X};' if t in labels else f'{{ cpu.jump(0x{t:08X}u); return; }}'
+                for pc in pcs:
                     w = self._read_u32(pc)
-                    op, rs, rt, rd, fn, simm = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, w & 0x3F, sext16(w & 0xFFFF)
+                    op, rs, rt, rd, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, w & 0x3F
+                    slot, tgt = self.lift_insn(pc + 4, self._read_u32(pc + 4)), self._branch_target(pc, w)
                     c.write(f'L_{pc:08X}:\n')
-                    if op == 0x02:
-                        tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    ' + (f'goto L_{tgt:08X};\n' if fa <= tgt < end_pc else f'cpu.jump(0x{tgt:08X}u); return;\n'))
-                        pc += 8; continue
-                    if op == 0x03:
+                    if op == 0x02: c.write(f'    {slot}\n    {goto(tgt)}\n')
+                    elif op == 0x03:
                         tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
                         call_s = f'cpu.call_import(0x{tgt:08X}u);' if tgt in self.imports else (f'sub_{tgt:08X}(cpu);' if tgt in func_set else f'cpu.call(0x{tgt:08X}u);')
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    cpu.r[31] = 0x{pc + 8:08X}u;\n    {call_s}\n')
-                        pc += 8; continue
-                    if op == 0x00 and fn == 0x08:
-                        c.write(f'    {self.lift_insn(pc + 4, self._read_u32(pc + 4))}\n    ' + ('return;\n' if rs == 31 else f'cpu.jump(cpu.r[{rs}]); return;\n'))
-                        pc += 8; break
-                    if op == 0x00 and fn == 0x09:
-                        c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; {self.lift_insn(pc + 4, self._read_u32(pc + 4))} cpu.set({rd}, 0x{pc + 8:08X}u); cpu.call(tgt); }}\n')
-                        pc += 8; continue
-                    if op in (0x04, 0x05, 0x06, 0x07, 0x01) or (op == 0x11 and rs == 0x08):
-                        tgt = (pc + 4 + (simm << 2)) & 0xFFFFFFFF
-                        if op == 0x11: cond = '(!cpu.fcond)' if (rt & 1) == 0 else '(cpu.fcond)'
-                        else: cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op, f'((int32_t)cpu.r[{rs}] {"<" if rt == 0 else ">="} 0)')
-                        c.write(f'    {{ bool take = {cond}; {self.lift_insn(pc + 4, self._read_u32(pc + 4))} if (take) goto L_{tgt:08X}; }}\n')
-                        pc += 8; continue
-                    c.write(f'    {self.lift_insn(pc, w)}\n'); pc += 4
+                        c.write(f'    {slot}\n    cpu.r[31] = 0x{pc + 8:08X}u;\n    {call_s}\n')
+                    elif op == 0x00 and fn == 0x08:
+                        c.write(f'    {slot}\n    return;\n' if rs == 31 else f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.jump(tgt); return; }}\n')
+                    elif op == 0x00 and fn == 0x09:
+                        c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.set({rd}, 0x{pc + 8:08X}u); cpu.call(tgt); }}\n')
+                    elif tgt is not None:
+                        if op == 0x11: cond = '(cpu.fcond)' if rt & 1 else '(!cpu.fcond)'
+                        else: cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op & 0x0F, f'((int32_t)cpu.r[{rs}] {">=" if rt & 1 else "<"} 0)')
+                        if op >= 0x14 or (op in (0x01, 0x11) and rt & 2):  # likely: the delay slot runs only if taken
+                            c.write(f'    if {cond} {{ {slot} {goto(tgt)} }}\n')
+                        else: c.write(f'    {{ bool take = {cond}; {slot} if (take) {goto(tgt)} }}\n')
+                    else: c.write(f'    {self.lift_insn(pc, w)}\n')
+                if end is not None: c.write(f'    cpu.jump(0x{end:08X}u);\n')  # runs on into the next function
                 c.write('}\n')
         return len(funcs), len(self.imports)
 
