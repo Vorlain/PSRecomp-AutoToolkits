@@ -118,7 +118,7 @@ class PspElfRecompiler:
     def lift_insn(self, pc, word):
         op, rs, rt, rd, sa, fn = (word >> 26) & 0x3F, (word >> 21) & 0x1F, (word >> 16) & 0x1F, (word >> 11) & 0x1F, (word >> 6) & 0x1F, word & 0x3F
         imm, simm = word & 0xFFFF, sext16(word & 0xFFFF)
-        if word == 0: return '// nop'
+        if word == 0: return '/* nop */'  # not //: a branch writes its delay slot and the jump on one line
         if op == 0x00:
             tbl = {
                 0x00: f'cpu.set({rd}, cpu.r[{rt}] << {sa});',
@@ -229,7 +229,7 @@ if __name__ == '__main__':
     def lift_insn(self, pc, w):
         op, rs, rt, rd, sa, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, (w >> 6) & 0x1F, w & 0x3F
         imm, simm = w & 0xFFFF, sext16(w & 0xFFFF)
-        if w == 0: return '// nop'
+        if w == 0: return '/* nop */'  # not //: a branch writes its delay slot and the jump on one line
         if op == 0x00:
             t = {
                 0x00: f'cpu.set({rd}, cpu.r[{rt}] << {sa});', 0x02: f'cpu.set({rd}, cpu.r[{rt}] >> {sa});',

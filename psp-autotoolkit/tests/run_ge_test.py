@@ -5,22 +5,24 @@ from psp_recomp_pipeline import build_project
 # A synthetic game that draws a red sprite through the GE and reports what happened:
 # sceGeSetCallback -> sceDisplaySetFrameBuf -> sceGeListEnQueue (list built at run time)
 # -> sceGeDrawSync -> sceDisplayWaitVblankStart -> sceKernelExitGame(result), where
-# result = (finish callback's token + arg) << 24 | the pixel at (15, 15) & 0xFFFFFF.
+# result = (finish callback's token + arg, summed over the runs) << 24 | the pixel at (15, 15) & 0xFFFFFF.
+# The list runs RUNS times in a loop that ends in a branch with a nop in its delay slot.
 BASE, FIN, STUBS, TABLES = 0x08804000, 0x08804400, 0x08804500, 0x08804600
 LIST, VERTS, CBDATA, DATA = 0x08A00000, 0x08A01000, 0x08A02000, 0x08A03000
-FB, STRIDE, TOKEN, ARG = 0x04000000, 512, 9, 0x10
-EXPECTED = ((TOKEN + ARG) << 24) | 0x0000FF   # red, and the framebuffer's alpha (0) kept
+FB, STRIDE, TOKEN, ARG, RUNS = 0x04000000, 512, 9, 0x10, 2
+EXPECTED = (RUNS * (TOKEN + ARG) << 24) | 0x0000FF   # red, and the framebuffer's alpha (0) kept
 IMPORTS = [('sceGe_user', [0xA4FC06A4, 0xAB49E76A, 0xB287BD61]),   # SetCallback, ListEnQueue, DrawSync
            ('sceDisplay', [0x289D82FE, 0x984C27E7]),               # SetFrameBuf, WaitVblankStart
            ('LoadExecForUser', [0x05572A5F])]                       # ExitGame
 SET_CB, ENQUEUE, DRAW_SYNC, SET_FB, VBLANK, EXIT = (STUBS + i * 8 for i in range(6))
-A0, A1, A2, A3, V0, T0, T1, T2, T3, T4, S0, SP, RA = 4, 5, 6, 7, 2, 8, 9, 10, 11, 12, 16, 29, 31
+A0, A1, A2, A3, V0, T0, T1, T2, T3, T4, S0, S1, SP, RA = 4, 5, 6, 7, 2, 8, 9, 10, 11, 12, 16, 17, 29, 31
 
 def i_type(op, rs, rt, imm): return (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
 def r_type(rs, rt, rd, fn, sa=0): return (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn
 def lui(rt, imm): return i_type(0x0F, 0, rt, imm)
 def ori(rt, rs, imm): return i_type(0x0D, rs, rt, imm)
 def addiu(rt, rs, imm): return i_type(0x09, rs, rt, imm)
+def bne(rs, rt, off): return i_type(0x05, rs, rt, off)
 def lw(rt, off, base): return i_type(0x23, base, rt, off)
 def sw(rt, off, base): return i_type(0x2B, base, rt, off)
 def jal(target): return (0x03 << 26) | ((target >> 2) & 0x03FFFFFF)
@@ -41,8 +43,10 @@ def game_code():
     for i, w in enumerate([0, 0, FIN, ARG]): code += store(CBDATA + i * 4, w)          # signal func/arg, finish func/arg
     code += call(SET_CB, CBDATA) + [r_type(V0, 0, S0, 0x21)]                            # s0 = callback id
     code += call(SET_FB, FB, STRIDE, 3, 1)
-    code += li(A0, LIST) + li(A1, 0) + [r_type(S0, 0, A2, 0x21)] + li(A3, 0) + [jal(ENQUEUE), NOP]
-    code += call(DRAW_SYNC, 0) + call(VBLANK)
+    run = li(A0, LIST) + li(A1, 0) + [r_type(S0, 0, A2, 0x21)] + li(A3, 0) + [jal(ENQUEUE), NOP]
+    run += call(DRAW_SYNC, 0) + [addiu(S1, S1, -1)]
+    code += [addiu(S1, 0, RUNS)] + run + [bne(S1, 0, -len(run) - 1), NOP]
+    code += call(VBLANK)
     code += [lui(T0, DATA >> 16), lw(T1, DATA & 0xFFFF, T0), r_type(0, T1, T1, 0x00, 24)]        # t1 = sum << 24
     code += [lui(T2, FB >> 16), lw(T3, ((15 * STRIDE + 15) * 4) & 0xFFFF, T2)] + li(T4, 0x00FFFFFF)
     code += [r_type(T3, T4, T3, 0x24), r_type(T1, T3, A0, 0x25), jal(EXIT), NOP]                 # a0 = t1 | (t3 & t4)
@@ -80,7 +84,7 @@ if __name__ == '__main__':
     elf = os.path.join(out, 'ge_test.elf')
     make_ge_test_elf(elf)
     exe = build_project(elf, out, bpr=bpr)
-    res = subprocess.run([exe, '--headless'], cwd=out)
+    res = subprocess.run([exe, '--headless'], cwd=out, timeout=60)   # a loop that never ends fails too
     got = res.returncode & 0xFFFFFFFF
-    assert got == EXPECTED, f'Expected 0x{EXPECTED:08X} (callback token + arg << 24 | pixel), got 0x{got:08X}'
+    assert got == EXPECTED, f'Expected 0x{EXPECTED:08X} (callback token + arg, summed over {RUNS} runs, << 24 | pixel), got 0x{got:08X}'
     print(f'[PASS] GE: sprite drawn into VRAM and finish callback run (0x{got:08X})')
