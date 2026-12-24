@@ -111,7 +111,7 @@ func('tail jump', [j(at['jumped to']), NOP])
 func('jump over', [j(FIN + (len(FUNCS) + 5) * 4), NOP])
 func('jumped over', [addiu(V0, 0, 94), JR_RA, NOP])
 func('target', [addiu(SP, SP, -16), addiu(V0, 0, 95), JR_RA, addiu(SP, SP, 16)])
-func('jump over, no frame', [j(FIN + (len(FUNCS) + 6) * 4), NOP])
+func('jump over, no frame', [j(FIN + (len(FUNCS) + 7) * 4), NOP, NOP])                                # the second NOP aligns the next one
 func('jumped over, no frame', [addiu(SP, SP, -16), addiu(V0, 0, 96), JR_RA, addiu(SP, SP, 16)])
 func('target, no frame', [addiu(V0, 0, 97), JR_RA, NOP])
 for name, word in ('bgez zero', i_type(0x01, 0, 1, -(len(FUNCS) + 1))), ('beql zero', i_type(0x14, 0, 0, -(len(FUNCS) + 7))):   # always taken, to frame

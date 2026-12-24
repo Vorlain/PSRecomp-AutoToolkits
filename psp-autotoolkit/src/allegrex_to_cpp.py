@@ -233,17 +233,18 @@ class PspElfRecompiler:
 
         It ends at a jump or return that no branch before it goes past. It also ends at an addiu sp, sp, -N after a
         call (a function makes its stack frame before it calls, so that call does not return) and at one right behind
-        a jump or return, if no branch before it leads there."""
-        pcs, targets, last, called, call, leaves, pc = [], set(), fa, False, False, False, fa
+        a jump or return and any nops that align it, if no branch before it leads there."""
+        pcs, targets, last, called, call, behind, pc = [], set(), fa, False, False, False, fa
         while pc < bound and pc not in self.imports:
             w = self._read_u32(pc)
             op, rs, rt, fn, tgt = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, w & 0x3F, self._branch_target(pc, w)
-            if lowers_sp(w) and (called and last < pc or leaves and pc not in targets): return pcs, pc, None
+            if lowers_sp(w) and (called and last < pc or behind and pc not in targets): return pcs, pc, None
             call = op == 0x03 or (op == 0x00 and fn == 0x09)
             always = (op in (0x04, 0x14) and rs == rt) or (op == 0x01 and rt in (1, 3) and rs == 0)
             leaves = op == 0x02 or (op == 0x00 and fn == 0x08) or always
             slot = call or leaves or tgt is not None
             called = called or call
+            behind = leaves or (behind and w == 0 and pc not in targets)   # nothing runs on to here
             pcs.append(pc)
             pc += 8 if slot else 4
             if tgt is not None and tgt < bound and not (op == 0x02 and lowers_sp(self._read_u32(tgt))):   # that j calls a function
