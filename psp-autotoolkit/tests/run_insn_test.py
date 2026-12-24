@@ -1,5 +1,5 @@
 import os, sys, struct, subprocess
-from run_ge_test import (build_project, make_elf, i_type, r_type, addiu, bne, lw, sw, jal, li,
+from run_ge_test import (build_project, make_elf, i_type, r_type, lui, addiu, bne, lw, sw, jal, li,
                          FIN, EXIT, DATA, A0, A1, V0, T0, T1, T2, SP, RA, JR_RA, NOP)
 
 # A synthetic game that runs one case per instruction or branch form. Each case leaves its result in v0;
@@ -26,7 +26,7 @@ NEG = lambda v: -v & 0xFFFFFFFF
 div_overflow = li(T0, HI_BIT) + li(T1, NEG(1)) + li(T2, DATA) + [sw(T1, 0, T2), r_type(T0, T1, 0, 0x1A)]
 CASES = [
     ('mult lo', muldiv(0x18, NEG(3), 5, MFLO), NEG(15)), ('mult hi', muldiv(0x18, NEG(3), 5, MFHI), NEG(1)),
-    ('multu lo', muldiv(0x19, NEG(3), 5, MFLO), NEG(15)), ('multu hi', muldiv(0x19, NEG(3), 5, MFHI), 4),
+    ('multu lo', muldiv(0x19, NEG(3), 7, MFLO), NEG(21)), ('multu hi', muldiv(0x19, NEG(3), 7, MFHI), 6),
     ('div lo', muldiv(0x1A, NEG(7), 2, MFLO), NEG(3)), ('div hi', muldiv(0x1A, NEG(7), 2, MFHI), NEG(1)),
     ('divu lo', muldiv(0x1B, NEG(7), 2, MFLO), 0x7FFFFFFC), ('divu hi', muldiv(0x1B, NEG(7), 2, MFHI), 1),
     ('div overflow lo', div_overflow + [r_type(0, 0, V0, MFLO)], HI_BIT), ('div overflow hi', div_overflow + [r_type(0, 0, V0, MFHI)], 0),
@@ -34,6 +34,8 @@ CASES = [
     ('mtlo', li(T0, 78) + [r_type(T0, 0, 0, 0x13), r_type(0, 0, V0, MFLO)], 78),
     ('sllv', alu(0x04, 36, 0x80000001), 0x10), ('srlv', alu(0x06, 36, 0x80000001), 0x08000000),    # 36 & 31 = 4
     ('srav', alu(0x07, 36, 0x80000001), 0xF8000000),
+    ('rotr', li(T0, 0x11223344) + [r_type(1, T0, V0, 0x02, 8)], 0x44112233),
+    ('rotrv', li(T0, 36) + li(T1, 0x80000001) + [r_type(T0, T1, V0, 0x06, 1)], 0x18000000),
     ('max', alu(0x2C, NEG(1), 1), 1), ('min', alu(0x2D, NEG(1), 1), NEG(1)),
     ('sltiu', li(T0, 5) + [i_type(0x0B, T0, V0, -1)], 1), ('slti', li(T0, 5) + [i_type(0x0A, T0, V0, -1)], 0),
     ('ins', li(V0, 0x11223344) + li(T0, 0xAB) + [spec3(T0, V0, 15, 0x04, 8)], 0x1122AB44),
@@ -45,11 +47,13 @@ CASES = [
     ('sqrt.s', fpu(0x04, bits(6.25)), bits(2.5)), ('abs.s', fpu(0x05, bits(-2.25)), bits(2.25)),
     ('mov.s', fpu(0x06, bits(5.5)), bits(5.5)), ('neg.s', fpu(0x07, bits(2.25)), bits(-2.25)),
     ('cvt.s.w', fpu(0x20, NEG(3), fmt=0x14), bits(-3.0)),
-    ('cvt.w.s nearest', cvt_w(3.5, 0), 4), ('cvt.w.s to zero', cvt_w(-3.5, 1), NEG(3)),
+    ('cvt.w.s nearest', cvt_w(3.5, 0), 4), ('cvt.w.s nearest even', cvt_w(2.5, 0), 2), ('cvt.w.s to zero', cvt_w(-3.5, 1), NEG(3)),
     ('cvt.w.s up', cvt_w(3.25, 2), 4), ('cvt.w.s down', cvt_w(-3.25, 3), NEG(4)),
-    ('cfc1', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 3),
+    ('cfc1', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x10, 0, 0, 0, 0x32), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 0x800003),   # with the flag of c.eq
+    ('ctc1 clears the flag', branch([cop1(0x10, 0, 0, 0, 0x32), cop1(0x06, 0, 31)], cop1(0x08, 1, 0, 0, 2)), 0x111),
     ('lwc1, swc1', li(T1, DATA) + li(T0, 0x12345678) + [sw(T0, 0, T1), i_type(0x31, T1, 4, 0), i_type(0x39, T1, 4, 4), lw(V0, 4, T1)], 0x12345678),
-    ('jalr', li(T9, FIN) + [r_type(T9, 0, RA, 0x09), addiu(A1, 0, 1)], 8),
+    ('jalr', li(T9, FIN) + [addiu(A1, 0, 2), r_type(T9, 0, RA, 0x09), addiu(T9, 0, 0)], 9),   # the delay slot clears the target
+    ('jalr link', li(T9, FIN) + [r_type(T9, 0, T0, 0x09), NOP, r_type(T9, 0, T1, 0x09), NOP, r_type(T1, T0, V0, 0x23)], 8),   # two links, 8 apart
 ]
 for name, fn, wants in (('c.eq.s', 0x32, (0, 1, 0)), ('c.lt.s', 0x3C, (1, 0, 0)), ('c.le.s', 0x3E, (1, 1, 0))):
     for a, want in zip((1.0, 2.0, 3.0), wants):                                                      # a against 2.0
@@ -66,19 +70,46 @@ for name, word, yes, no, setup in (
     CASES.append((name + ' taken', branch(li(T0, yes) + setup, word), 0x101))
     CASES.append((name + ' not taken', branch(li(T0, no) + setup, word), 0x110 if name[-1] == 'l' else 0x111))
 
-# Functions the cases call, at FIN. An instruction that lowers sp starts a function, as does a jal's target.
+# Functions the cases call, at FIN. To the generator a jal's target starts one, and so does an addiu sp, sp, -N outside the others.
 FUNCS, at = [], {}
 def func(name, words): at[name] = FIN + len(FUNCS) * 4; FUNCS.extend(words)
 func('frame', [addiu(SP, SP, -16), addiu(V0, A1, 7), JR_RA, addiu(SP, SP, 16)])                       # v0 = a1 + 7
-# Returns 11 early if a1 is 0, else 22. The word between is data: as an ins, its last bit is below its first.
-func('early', [bne(A1, 0, 4), NOP, JR_RA, addiu(V0, 0, 11), spec3(0, 0, 0, 0x04, 5), JR_RA, addiu(V0, 0, 22)])
-func('late sp', [addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, V0, 6), JR_RA, addiu(SP, SP, 16)])   # two functions to the generator
+func('early', [bne(A1, 0, 3), NOP, JR_RA, addiu(V0, 0, 11), JR_RA, addiu(V0, 0, 22)])                # 11 if a1 is 0, else 22
+# The same with data between: a call to far below the code, and an ins whose last bit is below its first.
+func('early data', [bne(A1, 0, 5), NOP, JR_RA, addiu(V0, 0, 11), jal(0x08500000), spec3(0, 0, 0, 0x04, 5), JR_RA, addiu(V0, 0, 22)])
 func('jr', li(T0, at['frame']) + [r_type(T0, 0, 0, 0x08), addiu(T0, 0, 0)])                          # the delay slot clears the target
 func('branch out', [i_type(0x04, 0, 0, -(len(FUNCS) + 1)), addiu(A1, 0, 9)])                         # beq to frame
-def run(name, a1=0): return [addiu(V0, 0, 0), jal(at[name]), addiu(A1, 0, a1)]
-CASES += [('return before a branch target', run('early'), 11), ('branch past a return', run('early', 1), 22),
-          ('sp lowered after the first instruction', run('late sp'), 11), ('jr to a function', run('jr', 2), 9),
-          ('branch to another function', run('branch out'), 16)]
+func('after a branch', [addiu(SP, SP, -16), addiu(V0, 0, 90), JR_RA, addiu(SP, SP, 16)])             # only a pointer leads here
+func('late sp', [addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, V0, 6), JR_RA, addiu(SP, SP, 16)])
+func('sp in a delay slot', [i_type(0x04, A1, 0, 2), addiu(SP, SP, -16), addiu(V0, 0, 7), JR_RA, addiu(SP, SP, 16)])
+func('branch over the frame', [i_type(0x04, A1, 0, 4), addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, 0, 7), addiu(SP, SP, 16), JR_RA, addiu(V0, V0, 0x100)])
+func('loop over the frame', [addiu(A1, A1, -1), addiu(SP, SP, -16), addiu(V0, V0, 1), bne(A1, 0, -4), addiu(SP, SP, 16), JR_RA, NOP])
+func('call before a function', [jal(at['frame']), addiu(A1, 0, 5)])                                  # the call does not return on a PSP
+func('loop past a return', [addiu(A1, A1, -1), bne(A1, 0, 3), addiu(V0, V0, 1), JR_RA, NOP, i_type(0x04, 0, 0, -6), NOP])
+func('run on', [addiu(V0, 0, 30)])                                                                    # into the next one, which a case calls too
+func('run on to', [addiu(V0, V0, 3), JR_RA, NOP])
+# Each of these ends without a return, and only a pointer leads to the function behind it.
+func('call at the end', [jal(at['frame']), addiu(A1, 0, 3)])
+func('after a call', [addiu(SP, SP, -16), addiu(V0, 0, 91), JR_RA, addiu(SP, SP, 16)])
+func('jump at the end', [(0x02 << 26) | ((at['frame'] >> 2) & 0x03FFFFFF), addiu(A1, 0, 4)])
+func('after a jump', [addiu(SP, SP, -16), addiu(V0, 0, 92), JR_RA, addiu(SP, SP, 16)])
+func('jumped to', [addiu(V0, 0, 93), JR_RA, NOP])                                                     # only the next one leads here
+func('tail jump', [(0x02 << 26) | ((at['jumped to'] >> 2) & 0x03FFFFFF), NOP])
+def run(name, *a1): return [addiu(V0, 0, 0), *(a1 or [NOP]), jal(at[name]), NOP]
+def run_ptr(name): return li(T9, at[name]) + [r_type(T9, 0, RA, 0x09), NOP]
+CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), ('branch past a return', run('early', addiu(A1, 0, 1)), 22),
+          ('return before data', run('early data', addiu(A1, 0, 0)), 11), ('branch past a return and data', run('early data', addiu(A1, 0, 1)), 22),
+          ('jr to a function', run('jr', addiu(A1, 0, 2)), 9), ('branch to another function', run('branch out'), 16),
+          ('sp lowered after the first instruction', run('late sp'), 11),
+          ('sp lowered in a delay slot', run('sp in a delay slot', addiu(A1, 0, 1)), 7), ('branch taken there', run('sp in a delay slot', addiu(A1, 0, 0)), 0),
+          ('frame', run('branch over the frame', addiu(A1, 0, 1)), 0x107), ('branch over the frame', run('branch over the frame', addiu(A1, 0, 0)), 0x105),
+          ('loop over the frame', run('loop over the frame', lui(A1, 0x40)), 0x400000),               # deep recursion if it were calls
+          ('loop past a return', run('loop past a return', lui(A1, 0x40)), 0x400000),
+          ('run on into the next function', run('run on'), 33), ('the next function', run('run on to'), 3),
+          ('function after a branch', run_ptr('after a branch'), 90), ('call before a function', run('call before a function'), 12),
+          ('call at the end', run('call at the end'), 10), ('function after a call', run_ptr('after a call'), 91),
+          ('jump at the end', run('jump at the end'), 11), ('function after a jump', run_ptr('after a jump'), 92),
+          ('jump to a function nothing calls', run('tail jump'), 93)]
 
 def game_code():
     checks = [words + li(T8, want) for _, words, want in CASES]
@@ -94,6 +125,7 @@ if __name__ == '__main__':
     elf = os.path.join(out, 'insn_test.elf')
     make_elf(elf, *game_code())
     exe = build_project(elf, out)
+    assert os.path.getsize(os.path.join(out, 'recompiled_game.cpp')) < 1 << 20, 'Data that reads as a call made the code grow'
     got = subprocess.run([exe, '--headless'], cwd=out, timeout=60).returncode & 0xFFFFFFFF
     assert got == PASS, f'Wrong result: {CASES[got - 1][0]}' if 1 <= got <= len(CASES) else f'Exit code 0x{got:08X}'
     print(f'[PASS] {len(CASES)} instruction and branch cases')
