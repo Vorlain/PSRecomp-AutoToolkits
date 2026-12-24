@@ -1,0 +1,157 @@
+import os, sys, struct, subprocess
+from run_ge_test import (build_project, make_elf, i_type, r_type, lui, addiu, bne, lw, sw, jal, li,
+                         FIN, EXIT, DATA, A0, A1, V0, T0, T1, T2, SP, RA, JR_RA, NOP)
+
+# A synthetic game that runs one case per instruction or branch form. Each case leaves its result in v0;
+# the first wrong one ends the game with its number (from 1) as the exit code, and PASS means all were right.
+PASS, T8, T9 = 0x600D, 24, 25
+
+def bits(x): return struct.unpack('<I', struct.pack('<f', x))[0]
+def spec3(rs, rt, rd, fn, sa): return (0x1F << 26) | r_type(rs, rt, rd, fn, sa)
+def j(target): return (0x02 << 26) | ((target >> 2) & 0x03FFFFFF)
+def cop1(fmt, ft, fs, fd=0, fn=0): return (0x11 << 26) | (fmt << 21) | (ft << 16) | (fs << 11) | (fd << 6) | fn
+def mtc1(rt, fs): return cop1(0x04, rt, fs)
+def mfc1(rt, fs): return cop1(0x00, rt, fs)
+def f_args(a, b=0): return li(T0, a) + [mtc1(T0, 1)] + li(T1, b) + [mtc1(T1, 2)]                 # f1 = a, f2 = b, as bits
+
+def alu(fn, a, b): return li(T0, a) + li(T1, b) + [r_type(T0, T1, V0, fn)]                          # v0 = a op b
+def muldiv(fn, a, b, get): return li(T0, a) + li(T1, b) + [r_type(T0, T1, 0, fn), r_type(0, 0, V0, get)]
+def fpu(fn, a, b=0, fmt=0x10): return f_args(a, b) + [cop1(fmt, 2, 1, 3, fn), mfc1(V0, 3)]          # v0 = bits of f1 op f2
+def cvt_w(x, mode): return li(T2, mode) + [cop1(0x06, T2, 31)] + fpu(0x24, bits(x)) + [cop1(0x06, 0, 31)]
+# v0 = 1 (the delay slot) + 0x10 (the code a taken branch skips) + 0x100 (its target)
+def branch(setup, word): return setup + [addiu(V0, 0, 0), word, addiu(V0, V0, 1), addiu(V0, V0, 0x10), addiu(V0, V0, 0x100)]
+
+MFHI, MFLO, HI_BIT = 0x10, 0x12, 0x80000000
+NEG = lambda v: -v & 0xFFFFFFFF
+# The store keeps g++ from working the division out itself, where it would not trap.
+div_overflow = li(T0, HI_BIT) + li(T1, NEG(1)) + li(T2, DATA) + [sw(T1, 0, T2), r_type(T0, T1, 0, 0x1A)]
+CASES = [
+    ('mult lo', muldiv(0x18, NEG(3), 5, MFLO), NEG(15)), ('mult hi', muldiv(0x18, NEG(3), 5, MFHI), NEG(1)),
+    ('multu lo', muldiv(0x19, NEG(3), 7, MFLO), NEG(21)), ('multu hi', muldiv(0x19, NEG(3), 7, MFHI), 6),
+    ('div lo', muldiv(0x1A, NEG(7), 2, MFLO), NEG(3)), ('div hi', muldiv(0x1A, NEG(7), 2, MFHI), NEG(1)),
+    ('divu lo', muldiv(0x1B, NEG(7), 2, MFLO), 0x7FFFFFFC), ('divu hi', muldiv(0x1B, NEG(7), 2, MFHI), 1),
+    ('div overflow lo', div_overflow + [r_type(0, 0, V0, MFLO)], HI_BIT), ('div overflow hi', div_overflow + [r_type(0, 0, V0, MFHI)], 0),
+    ('mthi', li(T0, 77) + [r_type(T0, 0, 0, 0x11), r_type(0, 0, V0, MFHI)], 77),
+    ('mtlo', li(T0, 78) + [r_type(T0, 0, 0, 0x13), r_type(0, 0, V0, MFLO)], 78),
+    ('sllv', alu(0x04, 36, 0x80000001), 0x10), ('srlv', alu(0x06, 36, 0x80000001), 0x08000000),    # 36 & 31 = 4
+    ('srav', alu(0x07, 36, 0x80000001), 0xF8000000),
+    ('rotr', li(T0, 0x11223344) + [r_type(1, T0, V0, 0x02, 8)], 0x44112233),
+    ('rotrv', li(T0, 36) + li(T1, 0x80000001) + [r_type(T0, T1, V0, 0x06, 1)], 0x18000000),
+    ('max', alu(0x2C, NEG(1), 1), 1), ('min', alu(0x2D, NEG(1), 1), NEG(1)),
+    ('sltiu', li(T0, 5) + [i_type(0x0B, T0, V0, -1)], 1), ('slti', li(T0, 5) + [i_type(0x0A, T0, V0, -1)], 0),
+    ('ins', li(V0, 0x11223344) + li(T0, 0xAB) + [spec3(T0, V0, 15, 0x04, 8)], 0x1122AB44),
+    ('seh', li(T0, 0x18000) + [spec3(0, T0, V0, 0x20, 0x18)], 0xFFFF8000),
+    ('wsbh', li(T0, 0x11223344) + [spec3(0, T0, V0, 0x20, 0x02)], 0x22114433),
+    ('wsbw', li(T0, 0x11223344) + [spec3(0, T0, V0, 0x20, 0x03)], 0x44332211),
+    ('add.s', fpu(0x00, bits(2.25), bits(1.5)), bits(3.75)), ('sub.s', fpu(0x01, bits(2.25), bits(1.5)), bits(0.75)),
+    ('mul.s', fpu(0x02, bits(2.25), bits(1.5)), bits(3.375)), ('div.s', fpu(0x03, bits(6.75), bits(1.5)), bits(4.5)),
+    ('sqrt.s', fpu(0x04, bits(6.25)), bits(2.5)), ('abs.s', fpu(0x05, bits(-2.25)), bits(2.25)),
+    ('mov.s', fpu(0x06, bits(5.5)), bits(5.5)), ('neg.s', fpu(0x07, bits(2.25)), bits(-2.25)),
+    ('cvt.s.w', fpu(0x20, NEG(3), fmt=0x14), bits(-3.0)),
+    ('cvt.w.s nearest', cvt_w(3.5, 0), 4), ('cvt.w.s nearest even', cvt_w(2.5, 0), 2), ('cvt.w.s to zero', cvt_w(-3.5, 1), NEG(3)),
+    ('cvt.w.s to zero, above 0', cvt_w(3.5, 1), 3),
+    ('cvt.w.s up', cvt_w(3.25, 2), 4), ('cvt.w.s down', cvt_w(-3.25, 3), NEG(4)),
+    ('cfc1', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x10, 0, 0, 0, 0x32), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 0x800003),   # with the flag of c.eq
+    ('ctc1 clears the flag', branch([cop1(0x10, 0, 0, 0, 0x32), cop1(0x06, 0, 31)], cop1(0x08, 1, 0, 0, 2)), 0x111),
+    ('ctc1 sets the flag', branch(li(T0, 0x800000) + [cop1(0x06, T0, 31)], cop1(0x08, 1, 0, 0, 2)) + [cop1(0x06, 0, 31)], 0x101),
+    ('lwc1, swc1', li(T1, DATA + 8) + li(T0, 0x12345678) + [sw(T0, -8, T1), i_type(0x31, T1, 4, -8), i_type(0x39, T1, 4, 4), lw(V0, 4, T1)], 0x12345678),
+    ('jalr', li(T9, FIN) + [addiu(A1, 0, 2), r_type(T9, 0, RA, 0x09), addiu(T9, 0, 0)], 9),   # the delay slot clears the target
+    # A jal's link, moved on to what the jalr's is: the second NOP is the jalr's delay slot, and frame returns through ra after it.
+    ('jalr link', li(T9, FIN) + [jal(FIN), NOP, addiu(RA, RA, 12), r_type(T9, 0, T0, 0x09), NOP, r_type(T0, RA, V0, 0x23)], 0),
+]
+CASES += [(name + ' sets ra before its delay slot', li(T9, FIN) + [word, r_type(RA, 0, T0, 0x21), r_type(RA, T0, V0, 0x23)], 0)
+          for name, word in (('jal', jal(FIN)), ('jalr', r_type(T9, 0, RA, 0x09)))]
+for name, fn, wants in (('c.eq.s', 0x32, (0, 1, 0)), ('c.lt.s', 0x3C, (1, 0, 0)), ('c.le.s', 0x3E, (1, 1, 0))):
+    for a, want in zip((1.0, 2.0, 3.0), wants):                                                      # a against 2.0
+        for tf in (0, 1):                                                                            # bc1f, bc1t
+            CASES.append((f'{name} {a} 2.0, bc1{"ft"[tf]}', branch(f_args(bits(a), bits(2.0)) + [cop1(0x10, 2, 1, 0, fn)], cop1(0x08, tf, 0, 0, 2)),
+                          0x101 if want == tf else 0x111))
+f1_is_0 = [mtc1(T0, 1), mtc1(0, 2), cop1(0x10, 2, 1, 0, 0x32)]
+for name, word, yes, no, setup in (
+        ('bltz', i_type(0x01, T0, 0, 2), NEG(1), 0, []), ('bgez', i_type(0x01, T0, 1, 2), 0, NEG(1), []),
+        ('beql', i_type(0x14, T0, T1, 2), 5, 1, li(T1, 5)), ('bnel', i_type(0x15, T0, T1, 2), 1, 5, li(T1, 5)),
+        ('blezl', i_type(0x16, T0, 0, 2), 0, 1, []), ('bgtzl', i_type(0x17, T0, 0, 2), 1, 0, []),
+        ('bltzl', i_type(0x01, T0, 2, 2), NEG(1), 0, []), ('bgezl', i_type(0x01, T0, 3, 2), 0, NEG(1), []),
+        ('bc1fl', cop1(0x08, 2, 0, 0, 2), bits(1.0), 0, f1_is_0), ('bc1tl', cop1(0x08, 3, 0, 0, 2), 0, bits(1.0), f1_is_0)):
+    CASES.append((name + ' taken', branch(li(T0, yes) + setup, word), 0x101))
+    CASES.append((name + ' not taken', branch(li(T0, no) + setup, word), 0x110 if name[-1] == 'l' else 0x111))
+
+# The other side of 0, which an == or != in place of the < or > would get wrong.
+CASES += [('blezl below 0', branch(li(T0, NEG(1)), i_type(0x16, T0, 0, 2)), 0x101), ('bgtzl below 0', branch(li(T0, NEG(1)), i_type(0x17, T0, 0, 2)), 0x110),
+          ('bltz above 0', branch(li(T0, 1), i_type(0x01, T0, 0, 2)), 0x111), ('bgez above 0', branch(li(T0, 1), i_type(0x01, T0, 1, 2)), 0x101)]
+
+# Functions the cases call, at FIN. To the generator a jal's target starts one, and so does an addiu sp, sp, -N outside the others.
+FUNCS, at = [], {}
+def func(name, words): at[name] = FIN + len(FUNCS) * 4; FUNCS.extend(words)
+func('frame', [addiu(SP, SP, -16), addiu(V0, A1, 7), JR_RA, addiu(SP, SP, 16)])                       # v0 = a1 + 7
+func('early', [bne(A1, 0, 3), NOP, JR_RA, addiu(V0, 0, 11), JR_RA, addiu(V0, 0, 22)])                # 11 if a1 is 0, else 22
+# The same with data between: a call to far below the code, and an ins whose last bit is below its first.
+func('early data', [bne(A1, 0, 5), NOP, JR_RA, addiu(V0, 0, 11), jal(0x08500000), spec3(0, 0, 0, 0x04, 5), JR_RA, addiu(V0, 0, 22)])
+func('jr', li(T0, at['frame']) + [r_type(T0, 0, 0, 0x08), addiu(T0, 0, 0)])                          # the delay slot clears the target
+func('branch out', [i_type(0x04, 0, 0, -(len(FUNCS) + 1)), addiu(A1, 0, 9)])                         # beq to frame
+func('after a branch', [addiu(SP, SP, -16), addiu(V0, 0, 90), JR_RA, addiu(SP, SP, 16)])             # only a pointer leads here
+func('late sp', [addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, V0, 6), JR_RA, addiu(SP, SP, 16)])
+func('sp in a delay slot', [i_type(0x04, A1, 0, 2), addiu(SP, SP, -16), addiu(V0, 0, 7), JR_RA, addiu(SP, SP, 16)])
+func('branch over the frame', [i_type(0x04, A1, 0, 4), addiu(V0, 0, 5), addiu(SP, SP, -16), addiu(V0, 0, 7), addiu(SP, SP, 16), JR_RA, addiu(V0, V0, 0x100)])
+func('loop over the frame', [addiu(A1, A1, -1), addiu(SP, SP, -16), addiu(V0, V0, 1), bne(A1, 0, -4), addiu(SP, SP, 16), JR_RA, NOP])
+func('call before a function', [jal(at['frame']), addiu(A1, 0, 5)])                                  # to the generator, a call that ends a function never returns
+func('loop past a return', [addiu(A1, A1, -1), bne(A1, 0, 3), addiu(V0, V0, 1), JR_RA, NOP, i_type(0x04, 0, 0, -6), NOP])
+func('loop through a frame behind a return', [bne(A1, 0, 3), NOP, JR_RA, NOP, addiu(SP, SP, -16), addiu(A1, A1, -1), addiu(V0, V0, 1), i_type(0x04, 0, 0, -8), addiu(SP, SP, 16)])
+func('run on', [addiu(V0, 0, 30)])                                                                    # into the next one, which a case calls too
+func('run on to', [addiu(V0, V0, 3), JR_RA, NOP])
+# Each of these ends without a return, and only a pointer leads to the function behind it. Where frame does return, a PSP
+# would run on after the call; the generated function returns.
+func('call at the end', [jal(at['frame']), addiu(A1, 0, 3)])
+func('after a call', [addiu(SP, SP, -16), addiu(V0, 0, 91), JR_RA, addiu(SP, SP, 16)])
+func('jump at the end', [j(at['frame']), addiu(A1, 0, 4)])
+func('after a jump', [addiu(SP, SP, -16), addiu(V0, 0, 92), JR_RA, addiu(SP, SP, 16)])
+func('jumped to', [addiu(V0, 0, 93), JR_RA, NOP])                                                     # only the next one leads here
+func('tail jump', [j(at['jumped to']), NOP])
+# Jumps forward over one function to another: from no stack frame to one, and the other way round.
+func('jump over', [j(FIN + (len(FUNCS) + 5) * 4), NOP])
+func('jumped over', [addiu(V0, 0, 94), JR_RA, NOP])
+func('target', [addiu(SP, SP, -16), addiu(V0, 0, 95), JR_RA, addiu(SP, SP, 16)])
+func('jump over, no frame', [j(FIN + (len(FUNCS) + 7) * 4), NOP, NOP])                                # the second NOP aligns the next one
+func('jumped over, no frame', [addiu(SP, SP, -16), addiu(V0, 0, 96), JR_RA, addiu(SP, SP, 16)])
+func('target, no frame', [addiu(V0, 0, 97), JR_RA, NOP])
+for name, word in ('bgez zero', i_type(0x01, 0, 1, -(len(FUNCS) + 1))), ('beql zero', i_type(0x14, 0, 0, -(len(FUNCS) + 7))):   # always taken, to frame
+    func(name, [word, addiu(A1, 0, 6)])
+    func('after ' + name, [addiu(SP, SP, -16), addiu(V0, 0, 98), JR_RA, addiu(SP, SP, 16)])
+def run(name, *a1): return [addiu(V0, 0, 0), *(a1 or [NOP]), jal(at[name]), NOP]
+def run_ptr(name): return [addiu(V0, 0, 0)] + li(T9, at[name]) + [r_type(T9, 0, RA, 0x09), NOP]
+CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), ('branch past a return', run('early', addiu(A1, 0, 1)), 22),
+          ('return before data', run('early data', addiu(A1, 0, 0)), 11), ('branch past a return and data', run('early data', addiu(A1, 0, 1)), 22),
+          ('jr to a function', run('jr', addiu(A1, 0, 2)), 9), ('branch to another function', run('branch out'), 16),
+          ('sp lowered after the first instruction', run('late sp'), 11),
+          ('sp lowered in a delay slot', run('sp in a delay slot', addiu(A1, 0, 1)), 7), ('branch taken there', run('sp in a delay slot', addiu(A1, 0, 0)), 0),
+          ('frame', run('branch over the frame', addiu(A1, 0, 1)), 0x107), ('branch over the frame', run('branch over the frame', addiu(A1, 0, 0)), 0x105),
+          ('loop over the frame', run('loop over the frame', lui(A1, 0x40)), 0x400000),               # deep recursion if it were calls
+          ('loop past a return', run('loop past a return', lui(A1, 0x40)), 0x400000),
+          ('loop through a frame behind a return', run('loop through a frame behind a return', lui(A1, 0x40)), 0x400000),
+          ('run on into the next function', run('run on'), 33), ('the next function', run('run on to'), 3),
+          ('function after a branch', run_ptr('after a branch'), 90), ('call before a function', run('call before a function'), 12),
+          ('call at the end', run('call at the end'), 10), ('function after a call', run_ptr('after a call'), 91),
+          ('jump at the end', run('jump at the end'), 11), ('function after a jump', run_ptr('after a jump'), 92),
+          ('jump to a function nothing calls', run('tail jump'), 93)]
+CASES += [(name, run(name), want) for name, want in (('jump over', 95), ('jump over, no frame', 97), ('bgez zero', 13), ('beql zero', 13))]
+CASES += [(name + ' by pointer', run_ptr(name), want) for name, want in (
+    ('target', 95), ('jumped over, no frame', 96), ('after bgez zero', 98), ('after beql zero', 98))]
+
+def game_code():
+    checks = [words + li(T8, want) for _, words, want in CASES]
+    total, code = sum(len(c) + 2 for c in checks) + 2, []          # + 2: the li of PASS
+    for n, c in enumerate(checks, 1):
+        code += c
+        code += [bne(V0, T8, total - len(code) - 1), addiu(A0, 0, n)]
+    return code + li(A0, PASS) + [jal(EXIT), NOP, JR_RA, NOP], FUNCS
+
+if __name__ == '__main__':
+    out = os.path.join(os.path.dirname(__file__), '..', 'build', 'insn_test')
+    os.makedirs(out, exist_ok=True)
+    elf = os.path.join(out, 'insn_test.elf')
+    make_elf(elf, *game_code())
+    exe = build_project(elf, out)
+    assert os.path.getsize(os.path.join(out, 'recompiled_game.cpp')) < 1 << 20, 'Data that reads as a call made the code grow'
+    got = subprocess.run([exe, '--headless'], cwd=out, timeout=60).returncode & 0xFFFFFFFF
+    assert got == PASS, f'Wrong result: {CASES[got - 1][0]}' if 1 <= got <= len(CASES) else f'Exit code 0x{got:08X}'
+    print(f'[PASS] {len(CASES)} instruction and branch cases')

@@ -7,7 +7,7 @@ from psp_recomp_pipeline import build_project
 # -> sceGeDrawSync -> sceDisplayWaitVblankStart -> sceKernelExitGame(result), where
 # result = (finish callback's token + arg, summed over the runs) << 24 | the pixel at (15, 15) & 0xFFFFFF.
 # The list runs RUNS times in a loop that ends in a branch with a nop in its delay slot.
-BASE, FIN, STUBS, TABLES = 0x08804000, 0x08804400, 0x08804500, 0x08804600
+BASE, FIN, STUBS, TABLES = 0x08804000, 0x08805800, 0x08805C00, 0x08805D00
 LIST, VERTS, CBDATA, DATA = 0x08A00000, 0x08A01000, 0x08A02000, 0x08A03000
 FB, STRIDE, TOKEN, ARG, RUNS = 0x04000000, 512, 9, 0x10, 2
 EXPECTED = (RUNS * (TOKEN + ARG) << 24) | 0x0000FF   # red, and the framebuffer's alpha (0) kept
@@ -53,11 +53,10 @@ def game_code():
     code += [lw(RA, 28, SP), addiu(SP, SP, 32), JR_RA, NOP]
     fin = [addiu(SP, SP, -8), lui(T0, DATA >> 16), lw(T1, DATA & 0xFFFF, T0), r_type(T1, A0, T1, 0x21),
            r_type(T1, A1, T1, 0x21), sw(T1, DATA & 0xFFFF, T0), addiu(SP, SP, 8), JR_RA, NOP]   # sum += token + arg
-    assert len(code) * 4 <= FIN - BASE and len(fin) * 4 <= STUBS - FIN
     return code, fin
 
-def make_ge_test_elf(path):
-    code, fin = game_code()
+def make_elf(path, code, fin):   # code at BASE (the entry), fin at FIN
+    assert len(code) * 4 <= FIN - BASE and len(fin) * 4 <= STUBS - FIN
     body = bytearray(TABLES - BASE)
     body[0:len(code) * 4] = struct.pack(f'<{len(code)}I', *code)
     body[FIN - BASE:FIN - BASE + len(fin) * 4] = struct.pack(f'<{len(fin)}I', *fin)
@@ -82,7 +81,7 @@ if __name__ == '__main__':
     out = os.path.join(os.path.dirname(__file__), '..', 'build', 'ge_test_bpr' if bpr else 'ge_test')
     os.makedirs(out, exist_ok=True)
     elf = os.path.join(out, 'ge_test.elf')
-    make_ge_test_elf(elf)
+    make_elf(elf, *game_code())
     exe = build_project(elf, out, bpr=bpr)
     res = subprocess.run([exe, '--headless'], cwd=out, timeout=60)   # a loop that never ends fails too
     got = res.returncode & 0xFFFFFFFF
