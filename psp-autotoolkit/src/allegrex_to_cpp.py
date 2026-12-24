@@ -259,10 +259,11 @@ class PspElfRecompiler:
             w = self._read_u32(pc)
             op, rs, rt, fn, tgt = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, w & 0x3F, self._branch_target(pc, w)
             if lowers_sp(w) and (called and last < pc or behind and pc not in targets): return pcs, pc, None
-            call = op == 0x03 or (op == 0x00 and fn == 0x09)
+            linked = self._call_target(pc, w)
+            call = (op == 0x00 and fn == 0x09) or (linked not in (None, pc + 8) and (op == 0x03 or (rs == 0 and rt & 1)))
             always = (op in (0x04, 0x14) and rs == rt) or (op == 0x01 and rt in (1, 3) and rs == 0)
             leaves = op == 0x02 or (op == 0x00 and fn == 0x08) or always
-            slot = call or leaves or tgt is not None or self._call_target(pc, w) is not None
+            slot = call or leaves or tgt is not None or linked is not None
             called = called or call
             behind = leaves or (behind and w == 0 and pc not in targets)   # nothing runs on to here
             pcs.append(pc)
@@ -303,8 +304,8 @@ class PspElfRecompiler:
                     zero = f'((int32_t)cpu.r[{rs}] {">=" if rt & 1 else "<"} 0)'   # of bltz, bgez and their other forms
                     c.write(f'L_{pc:08X}:;\n')
                     callee = self._call_target(pc, w)
-                    if callee is not None:
-                        call_s = f'cpu.call_import(0x{callee:08X}u);' if callee in self.imports else (f'sub_{callee:08X}(cpu);' if callee in funcs else f'cpu.call(0x{callee:08X}u);')
+                    if callee is not None:   # to the next instruction, it only reads the address
+                        call_s = '{}' if callee == pc + 8 else f'cpu.call_import(0x{callee:08X}u);' if callee in self.imports else (f'sub_{callee:08X}(cpu);' if callee in funcs else f'cpu.call(0x{callee:08X}u);')
                     if op == 0x02: c.write(f'    {slot}\n    {goto(tgt)}\n')
                     elif op == 0x03: c.write(f'    cpu.r[31] = 0x{pc + 8:08X}u;\n    {slot}\n    {call_s}\n')
                     elif callee is not None:   # these set ra even if not taken

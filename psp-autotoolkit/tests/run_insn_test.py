@@ -34,8 +34,9 @@ CASES = [
     ('divu lo', muldiv(0x1B, NEG(7), 2, MFLO), 0x7FFFFFFC), ('divu hi', muldiv(0x1B, NEG(7), 2, MFHI), 1),
     ('div overflow lo', div_overflow + [r_type(0, 0, V0, MFLO)], HI_BIT), ('div overflow hi', div_overflow + [r_type(0, 0, V0, MFHI)], 0),
     # By zero: what a PSP leaves there (as the two overflows above, from pspautotests' cpu_div).
-    ('div by 0 lo', muldiv(0x1A, 100, 0, MFLO), NEG(1)), ('div below 0 by 0 lo', muldiv(0x1A, NEG(100), 0, MFLO), 1), ('div by 0 hi', muldiv(0x1A, NEG(100), 0, MFHI), NEG(100)),
+    ('div by 0 lo', muldiv(0x1A, 100, 0, MFLO), NEG(1)), ('div 0 by 0 lo', muldiv(0x1A, 0, 0, MFLO), NEG(1)), ('div below 0 by 0 lo', muldiv(0x1A, NEG(100), 0, MFLO), 1), ('div by 0 hi', muldiv(0x1A, NEG(100), 0, MFHI), NEG(100)),
     ('divu by 0 lo', muldiv(0x1B, 100, 0, MFLO), 0xFFFF), ('divu large by 0 lo', muldiv(0x1B, 0x12345678, 0, MFLO), NEG(1)), ('divu by 0 hi', muldiv(0x1B, 100, 0, MFHI), 100),
+    ('divu FFFF by 0 lo', muldiv(0x1B, 0xFFFF, 0, MFLO), 0xFFFF), ('divu 10000 by 0 lo', muldiv(0x1B, 0x10000, 0, MFLO), NEG(1)),
     ('madd lo', madd(0x1C, NEG(3), 7, MFLO), 0x0B), ('madd hi', madd(0x1C, NEG(3), 7, MFHI), 5), ('madd borrow', madd(0x1C, NEG(33), 1, MFHI), 4),
     ('maddu lo', madd(0x1D, NEG(3), 7, MFLO), 0x0B), ('maddu hi', madd(0x1D, NEG(3), 7, MFHI), 12),    # 5:20 + 6:FFFFFFEB
     ('msub lo', madd(0x2E, NEG(3), 7, MFLO), 0x35), ('msub hi', madd(0x2E, NEG(3), 7, MFHI), 5), ('msub borrow', madd(0x2E, 33, 1, MFHI), 4),
@@ -62,15 +63,18 @@ CASES = [
     ('cvt.w.s nearest', cvt_w(3.5, 0), 4), ('cvt.w.s nearest even', cvt_w(2.5, 0), 2), ('cvt.w.s to zero', cvt_w(-3.5, 1), NEG(3)),
     ('cvt.w.s to zero, above 0', cvt_w(3.5, 1), 3),
     ('cvt.w.s up', cvt_w(3.25, 2), 4), ('cvt.w.s down', cvt_w(-3.25, 3), NEG(4)),
+    ('round.w.s, mode to zero', li(T2, 1) + [cop1(0x06, T2, 31)] + fpu(0x0C, bits(3.5)) + [cop1(0x06, 0, 31)], 4),
     ('cfc1 version', li(V0, 9) + [cop1(0x02, V0, 0)], 0x3351), ('cfc1 unused', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x02, V0, 25), cop1(0x06, 0, 31)], 0),
-    ('ctc1 read-only', li(T0, 3) + [cop1(0x06, T0, 0), cop1(0x02, V0, 31)], 0), ('ctc1 unused bits', li(T0, 0xFE7E0003) + [cop1(0x06, T0, 31), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 3),
+    ('ctc1 read-only', li(T0, 3) + [cop1(0x06, T0, 0), cop1(0x02, V0, 31)], 0), ('ctc1 unused bits', li(T0, NEG(1)) + [cop1(0x06, T0, 31), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 0x181FFFF),
     ('cfc1', li(T0, 3) + [cop1(0x06, T0, 31), cop1(0x10, 0, 0, 0, 0x32), cop1(0x02, V0, 31), cop1(0x06, 0, 31)], 0x800003),   # with the flag of c.eq
     ('ctc1 clears the flag', branch([cop1(0x10, 0, 0, 0, 0x32), cop1(0x06, 0, 31)], cop1(0x08, 1, 0, 0, 2)), 0x111),
     ('ctc1 sets the flag', branch(li(T0, 0x800000) + [cop1(0x06, T0, 31)], cop1(0x08, 1, 0, 0, 2)) + [cop1(0x06, 0, 31)], 0x101),
     ('lwc1, swc1', li(T1, DATA + 8) + li(T0, 0x12345678) + [sw(T0, -8, T1), i_type(0x31, T1, 4, -8), i_type(0x39, T1, 4, 4), lw(V0, 4, T1)], 0x12345678),
     # sc stores and gives 1 only after an ll, with no system call between.
+    ('sc before any ll', li(T1, DATA) + [addiu(V0, 0, 7), i_type(0x38, T1, V0, 4)], 0),
     ('ll', li(T1, DATA + 16) + li(T0, 0x1234) + [sw(T0, -4, T1), i_type(0x30, T1, V0, -4)], 0x1234),
     ('ll, sc', llsc([NOP]), 1), ('ll, sc stores', llsc([NOP]) + [lw(V0, 4, T1)], 7),
+    ('ll, sc, sc', llsc([i_type(0x38, T1, T2, 4)]), 1),
     ('ll, syscall, sc', llsc([0x0C]), 0), ('ll, syscall, sc stores nothing', llsc([0x0C]) + [lw(V0, 4, T1)], 6),
     ('ll, system function, sc', llsc([jal(VBLANK), NOP]), 0),
     ('break', li(V0, 5) + [0x0D], 5),                                                                   # a warning, looked for below
@@ -85,7 +89,7 @@ for name, fn, wants in (('c.eq.s', 0x32, (0, 1, 0)), ('c.lt.s', 0x3C, (1, 0, 0))
         for tf in (0, 1):                                                                            # bc1f, bc1t
             CASES.append((f'{name} {a} 2.0, bc1{"ft"[tf]}', branch(f_args(bits(a), bits(2.0)) + [cop1(0x10, 2, 1, 0, fn)], cop1(0x08, tf, 0, 0, 2)),
                           0x101 if want == tf else 0x111))
-# The word at DATA is 44332211 and t0 is 0F0E0D0C (loads) or 12345678 (stores). The results are pspautotests' (lsu), from a PSP.
+# The word at DATA is 44332211 and v0 is 0F0E0D0C (loads) or 12345678 (stores). The results are pspautotests' (lsu), from a PSP.
 for name, op, wants in (('lwl', 0x22, (0x110E0D0C, 0x22110D0C, 0x3322110C, 0x44332211)), ('lwr', 0x26, (0x44332211, 0x0F443322, 0x0F0E4433, 0x0F0E0D44)),
                         ('swl', 0x2A, (0x44332212, 0x44331234, 0x44123456, 0x12345678)), ('swr', 0x2E, (0x12345678, 0x34567811, 0x56782211, 0x78332211))):
     for off, want in enumerate(wants):
@@ -95,7 +99,7 @@ INF, NAN = 0x7F800000, 0x7FC00000
 for name, fn, wants in (('round.w.s', 0x0C, (2, 4, -4)), ('trunc.w.s', 0x0D, (2, 3, -3)), ('ceil.w.s', 0x0E, (3, 4, -3)), ('floor.w.s', 0x0F, (2, 3, -4))):
     CASES += [(f'{name} {x}', fpu(fn, bits(x)), want & 0xFFFFFFFF) for x, want in zip((2.5, 3.5, -3.5), wants)]
 for name, fn in ('round.w.s', 0x0C), ('trunc.w.s', 0x0D), ('ceil.w.s', 0x0E), ('floor.w.s', 0x0F), ('cvt.w.s', 0x24):
-    CASES += [(f'{name} {x}', fpu(fn, b), want) for x, b, want in (('inf', INF, 0x7FFFFFFF), ('-inf', INF | HI_BIT, HI_BIT), ('nan', NAN, 0x7FFFFFFF), ('3e9', bits(3e9), 0x7FFFFFFF))]
+    CASES += [(f'{name} {x}', fpu(fn, b), want) for x, b, want in (('inf', INF, 0x7FFFFFFF), ('-inf', INF | HI_BIT, HI_BIT), ('nan', NAN, 0x7FFFFFFF), ('2^31', bits(2.0 ** 31), 0x7FFFFFFF), ('3e9', bits(3e9), 0x7FFFFFFF))]
 # Every c.cond.s of 1.0, 2.0, 3.0 and a NaN against 2.0, each after a c.eq.s that sets the flag: v0 gets a bit for each, the first one highest.
 for n, (name, want) in enumerate((('f', 0b0000), ('un', 0b0001), ('eq', 0b0100), ('ueq', 0b0101), ('olt', 0b1000), ('ult', 0b1001), ('ole', 0b1100), ('ule', 0b1101),
                                   ('sf', 0b0000), ('ngle', 0b0001), ('seq', 0b0100), ('ngl', 0b0101), ('lt', 0b1000), ('nge', 0b1001), ('le', 0b1100), ('ngt', 0b1101))):
@@ -149,16 +153,25 @@ func('target', [addiu(SP, SP, -16), addiu(V0, 0, 95), JR_RA, addiu(SP, SP, 16)])
 func('jump over, no frame', [j(FIN + (len(FUNCS) + 7) * 4), NOP, NOP])                                # the second NOP aligns the next one
 func('jumped over, no frame', [addiu(SP, SP, -16), addiu(V0, 0, 96), JR_RA, addiu(SP, SP, 16)])
 func('target, no frame', [addiu(V0, 0, 97), JR_RA, NOP])
-for name, word in ('bgez zero', i_type(0x01, 0, 1, -(len(FUNCS) + 1))), ('beql zero', i_type(0x14, 0, 0, -(len(FUNCS) + 7))):   # always taken, to frame
+for name, word in ('bgez zero', i_type(0x01, 0, 1, -(len(FUNCS) + 1))), ('beql zero', i_type(0x14, 0, 0, -(len(FUNCS) + 7))), \
+                  ('bgezal zero', i_type(0x01, 0, 0x11, -(len(FUNCS) + 13))), ('bgezall zero', i_type(0x01, 0, 0x13, -(len(FUNCS) + 19))):   # always taken, to frame
     func(name, [word, addiu(A1, 0, 6)])
     func('after ' + name, [addiu(SP, SP, -16), addiu(V0, 0, 98), JR_RA, addiu(SP, SP, 16)])
-# A branch that calls, on the ra that a1 gives: v0 = 1 (the delay slot) + 0x100 (its target) + how far ra is off after it.
+# A branch that calls, on the ra that a1 gives: v0 = 1 (the delay slot) + 0x100 (its target) + 0x10 + how far
+# ra is off after it. It may not call, so the stack frame behind it belongs to the same function.
 func('link target', [addiu(V0, V0, 0x100), JR_RA, NOP])                                               # only these lead here
 LINKS = ('bltzal', 0x10), ('bgezal', 0x11), ('bltzall', 0x12), ('bgezall', 0x13)
 for name, rt in LINKS:
     here = FIN + len(FUNCS) * 4
-    func(name, [r_type(RA, 0, T3, 0x21), r_type(A1, 0, RA, 0x21), i_type(0x01, RA, rt, (at['link target'] - here) // 4 - 3), addiu(V0, V0, 1)]
-         + li(T0, here + 16) + [r_type(RA, T0, T0, 0x23), r_type(V0, T0, V0, 0x21), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
+    func(name, [r_type(RA, 0, T3, 0x21), r_type(A1, 0, RA, 0x21), i_type(0x01, RA, rt, (at['link target'] - here) // 4 - 3), addiu(V0, V0, 1), addiu(SP, SP, -16), addiu(V0, V0, 0x10)]
+         + li(T0, here + 16) + [r_type(RA, T0, T0, 0x23), r_type(V0, T0, V0, 0x21), r_type(T3, 0, RA, 0x21), JR_RA, addiu(SP, SP, 16)])
+# Such a branch to the next instruction reads the address: v0 = 1 (the delay slot) + 0x10 + how far ra is off.
+for name, rt in ('bgezal next', 0x11), ('bgezall next', 0x13):
+    here = FIN + len(FUNCS) * 4
+    func(name, [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, rt, 1), addiu(V0, V0, 1), addiu(SP, SP, -16), addiu(V0, V0, 0x10)]
+         + li(T0, here + 12) + [r_type(RA, T0, T0, 0x23), r_type(V0, T0, V0, 0x21), r_type(T3, 0, RA, 0x21), JR_RA, addiu(SP, SP, 16)])
+func('bgezal next function', [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, 0x11, 1), addiu(V0, V0, 1)])  # a case calls the next one too
+func('next function', [addiu(V0, V0, 0x10), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
 def run(name, *a1): return [addiu(V0, 0, 0), *(a1 or [NOP]), jal(at[name]), NOP]
 def run_ptr(name): return [addiu(V0, 0, 0)] + li(T9, at[name]) + [r_type(T9, 0, RA, 0x09), NOP]
 CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), ('branch past a return', run('early', addiu(A1, 0, 1)), 22),
@@ -175,11 +188,13 @@ CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), 
           ('call at the end', run('call at the end'), 10), ('function after a call', run_ptr('after a call'), 91),
           ('jump at the end', run('jump at the end'), 11), ('function after a jump', run_ptr('after a jump'), 92),
           ('jump to a function nothing calls', run('tail jump'), 93)]
-CASES += [(name, run(name), want) for name, want in (('jump over', 95), ('jump over, no frame', 97), ('bgez zero', 13), ('beql zero', 13))]
+CASES += [(name, run(name), want) for name, want in (('jump over', 95), ('jump over, no frame', 97), ('bgez zero', 13), ('beql zero', 13), ('bgezal zero', 13), ('bgezall zero', 13),
+                                            ('bgezal next', 0x11), ('bgezall next', 0x11), ('bgezal next function', 0x11))]
+CASES += [('next function', [addiu(V0, 0, 0), jal(at['next function']), r_type(RA, 0, T3, 0x21)], 0x10)]
 CASES += [(name + ' by pointer', run_ptr(name), want) for name, want in (
-    ('target', 95), ('jumped over, no frame', 96), ('after bgez zero', 98), ('after beql zero', 98))]
+    ('target', 95), ('jumped over, no frame', 96), ('after bgez zero', 98), ('after beql zero', 98), ('after bgezal zero', 98), ('after bgezall zero', 98))]
 
-CASES += [(f'{name} {a1}', run(name, addiu(A1, 0, a1)), 0x101 if (a1 < 0) == (rt in (0x10, 0x12)) else rt < 0x12) for name, rt in LINKS for a1 in (-1, 1)]
+CASES += [(f'{name} {a1}', run(name, addiu(A1, 0, a1)), 0x111 if (a1 < 0) == (rt in (0x10, 0x12)) else 0x10 + (rt < 0x12)) for name, rt in LINKS for a1 in (-1, 1)]
 
 def game_code():
     checks = [words + li(T8, want) for _, words, want in CASES]
@@ -200,4 +215,5 @@ if __name__ == '__main__':
     got = res.returncode & 0xFFFFFFFF
     assert got == PASS, f'Wrong result: {CASES[got - 1][0]}' if 1 <= got <= len(CASES) else f'Exit code 0x{got:08X}'
     assert 'break at 0x' in res.stdout, 'No warning at the break'
+    assert 'Unresolved' not in res.stdout, res.stdout
     print(f'[PASS] {len(CASES)} instruction and branch cases')
