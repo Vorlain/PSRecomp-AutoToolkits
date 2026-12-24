@@ -170,6 +170,8 @@ for name, rt in ('bgezal next', 0x11), ('bgezall next', 0x13):
     here = FIN + len(FUNCS) * 4
     func(name, [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, rt, 1), addiu(V0, V0, 1), addiu(SP, SP, -16), addiu(V0, V0, 0x10)]
          + li(T0, here + 12) + [r_type(RA, T0, T0, 0x23), r_type(V0, T0, V0, 0x21), r_type(T3, 0, RA, 0x21), JR_RA, addiu(SP, SP, 16)])
+here = FIN + len(FUNCS) * 4                                                                           # a jal does too; a1 = 0 goes past it
+func('jal next', [r_type(RA, 0, T3, 0x21), i_type(0x04, A1, 0, 4), NOP, jal(here + 20), addiu(V0, V0, 1), addiu(V0, V0, 0x10), addiu(V0, V0, 2), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
 func('bgezal next function', [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, 0x11, 1), addiu(V0, V0, 1)])  # a case calls the next one too
 func('next function', [addiu(V0, V0, 0x10), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
 def run(name, *a1): return [addiu(V0, 0, 0), *(a1 or [NOP]), jal(at[name]), NOP]
@@ -190,7 +192,8 @@ CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), 
           ('jump to a function nothing calls', run('tail jump'), 93)]
 CASES += [(name, run(name), want) for name, want in (('jump over', 95), ('jump over, no frame', 97), ('bgez zero', 13), ('beql zero', 13), ('bgezal zero', 13), ('bgezall zero', 13),
                                             ('bgezal next', 0x11), ('bgezall next', 0x11), ('bgezal next function', 0x11))]
-CASES += [('next function', [addiu(V0, 0, 0), jal(at['next function']), r_type(RA, 0, T3, 0x21)], 0x10)]
+CASES += [('jal next', run('jal next', addiu(A1, 0, 1)), 0x13), ('branch past a jal next', run('jal next', addiu(A1, 0, 0)), 2),
+          ('next function', [addiu(V0, 0, 0), jal(at['next function']), r_type(RA, 0, T3, 0x21)], 0x10)]
 CASES += [(name + ' by pointer', run_ptr(name), want) for name, want in (
     ('target', 95), ('jumped over, no frame', 96), ('after bgez zero', 98), ('after beql zero', 98), ('after bgezal zero', 98), ('after bgezall zero', 98))]
 

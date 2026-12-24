@@ -116,7 +116,7 @@ class PspElfRecompiler:
                 w = self._read_u32(pc)
                 if w >> 26 == 0x03:
                     target = self._call_target(pc, w)
-                    if in_code(target): starts.add(target)
+                    if target != pc + 8 and in_code(target): starts.add(target)
                 elif lowers_sp(w): lowers.append(pc)
         bounds, funcs, inside = sorted(starts | {end for _, end in ranges}), {}, set()
         for todo in (sorted(starts), lowers):
