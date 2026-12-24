@@ -30,6 +30,7 @@ class PspElfRecompiler:
         self.entry = struct.unpack_from('<I', self.data, 0x18)[0]
         self.segments = []
         self.sections = {}
+        self.code = []
         self.imports = {}
         self.gp = 0
         self.module_name = os.path.basename(elf_path)
@@ -67,6 +68,7 @@ class PspElfRecompiler:
                 name = read_cstr(self.data, shstr_off + sh_name)
                 if name:
                     self.sections[name] = (sh_addr, sh_offset, sh_size)
+                if sh_flags & 4 and sh_size: self.code.append((sh_addr, sh_addr + sh_size))   # SHF_EXECINSTR
 
         modinfo_off = None
         if '.rodata.sceModuleInfo' in self.sections:
@@ -101,8 +103,7 @@ class PspElfRecompiler:
                 cur += entry_len * 4
 
     def _code_ranges(self):
-        ranges = [(a, a + sz) for s, (a, o, sz) in self.sections.items() if s in ('.text', '.init', '.fini') and sz > 0]
-        return sorted(ranges) if ranges else sorted([(sv, sv + fsz) for sv, fsz, _, _ in self.segments if fsz > 0])
+        return sorted(self.code or [(sv, sv + fsz) for sv, fsz, _, _ in self.segments if fsz > 0])
 
     def discover_functions(self):
         """{start: (statements, run_on)}. Functions start at the entry and at jal targets, then, in code that is in none
@@ -231,19 +232,23 @@ class PspElfRecompiler:
         """A function's instructions without delay slots, the address after them, and the address it runs on to (or None).
 
         It ends at a jump or return that no branch before it goes past. It also ends at an addiu sp, sp, -N after a
-        call: a function makes its stack frame before it calls, so that call does not return."""
-        pcs, last, called, call, pc = [], fa, False, False, fa
+        call (a function makes its stack frame before it calls, so that call does not return) and at one right behind
+        a jump or return, if no branch before it leads there."""
+        pcs, targets, last, called, call, leaves, pc = [], set(), fa, False, False, False, fa
         while pc < bound and pc not in self.imports:
             w = self._read_u32(pc)
             op, rs, rt, fn, tgt = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, w & 0x3F, self._branch_target(pc, w)
-            if lowers_sp(w) and called and last < pc: return pcs, pc, None
+            if lowers_sp(w) and (called and last < pc or leaves and pc not in targets): return pcs, pc, None
             call = op == 0x03 or (op == 0x00 and fn == 0x09)
-            leaves = op == 0x02 or (op == 0x00 and fn == 0x08) or (op == 0x04 and rs == rt)
+            always = (op in (0x04, 0x14) and rs == rt) or (op == 0x01 and rt in (1, 3) and rs == 0)
+            leaves = op == 0x02 or (op == 0x00 and fn == 0x08) or always
             slot = call or leaves or tgt is not None
             called = called or call
             pcs.append(pc)
             pc += 8 if slot else 4
-            if tgt is not None and tgt < bound: last = max(last, tgt)
+            if tgt is not None and tgt < bound and not (op == 0x02 and lowers_sp(self._read_u32(tgt))):   # that j calls a function
+                last = max(last, tgt)
+                targets.add(tgt)
             if leaves and last < pc: return pcs, pc, None
         return pcs, pc, None if call else pc   # nor does a call at the very end
 
@@ -273,16 +278,16 @@ class PspElfRecompiler:
                     w = self._read_u32(pc)
                     op, rs, rt, rd, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, w & 0x3F
                     slot, tgt = self.lift_insn(pc + 4, self._read_u32(pc + 4)), self._branch_target(pc, w)
-                    c.write(f'L_{pc:08X}:\n')
+                    c.write(f'L_{pc:08X}:;\n')
                     if op == 0x02: c.write(f'    {slot}\n    {goto(tgt)}\n')
                     elif op == 0x03:
                         tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
                         call_s = f'cpu.call_import(0x{tgt:08X}u);' if tgt in self.imports else (f'sub_{tgt:08X}(cpu);' if tgt in funcs else f'cpu.call(0x{tgt:08X}u);')
-                        c.write(f'    {slot}\n    cpu.r[31] = 0x{pc + 8:08X}u;\n    {call_s}\n')
+                        c.write(f'    cpu.r[31] = 0x{pc + 8:08X}u;\n    {slot}\n    {call_s}\n')
                     elif op == 0x00 and fn == 0x08:
                         c.write(f'    {slot}\n    return;\n' if rs == 31 else f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.jump(tgt); return; }}\n')
                     elif op == 0x00 and fn == 0x09:
-                        c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.set({rd}, 0x{pc + 8:08X}u); cpu.call(tgt); }}\n')
+                        c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; cpu.set({rd}, 0x{pc + 8:08X}u); {slot} cpu.call(tgt); }}\n')
                     elif tgt is not None:
                         if op == 0x11: cond = '(cpu.fcond)' if rt & 1 else '(!cpu.fcond)'
                         else: cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op & 0x0F, f'((int32_t)cpu.r[{rs}] {">=" if rt & 1 else "<"} 0)')
