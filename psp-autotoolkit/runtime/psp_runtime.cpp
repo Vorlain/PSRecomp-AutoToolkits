@@ -60,7 +60,7 @@ void PspCpu::call(uint32_t target) {
 }
 void PspCpu::jump(uint32_t target) { call(target); }
 void PspCpu::call_import(uint32_t stub_pc) { if (running) if (auto it = rt->imports.find(stub_pc); it != rt->imports.end()) rt->dispatch_hle(it->second, *this); }
-void PspCpu::syscall(uint32_t code) { std::printf("[SYSCALL] 0x%05X\n", code); r[2] = 0; }
+void PspCpu::syscall(uint32_t code) { std::printf("[SYSCALL] 0x%05X\n", code); r[2] = 0; llbit = false; }
 
 void PspRuntime::load_segment(const std::string& filename, uint32_t vaddr, uint32_t filesz, uint32_t memsz) {
     uint8_t* dst = translate_ptr(vaddr);
@@ -159,6 +159,7 @@ static bool dispatch_gfx(const std::string& fn, PspCpu& cpu) {
 
 void PspRuntime::dispatch_hle(const PspImportEntry& imp, PspCpu& cpu) {
     const std::string& fn = imp.name;
+    cpu.llbit = false;
     // The window closed: end here, between HLE calls, so no save or file write is cut off.
     if (g_quit) { std::fflush(nullptr); std::_Exit(0); }
     if (dispatch_gfx(fn, cpu)) return;

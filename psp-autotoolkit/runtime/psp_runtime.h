@@ -1,6 +1,7 @@
 #pragma once
 #include "psp_window.h"
 #include "psp_audio_mixer.h"
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -17,6 +18,7 @@ struct PspCpu {
     uint32_t fcr31 = 0;
     bool fcond = false;
     uint32_t hi = 0, lo = 0, pc = 0;
+    bool llbit = false;          // set by ll, cleared by system calls; sc stores only while it is set
     bool running = true;
     int exit_code = 0;
     PspRuntime* rt = nullptr;
@@ -35,6 +37,17 @@ struct PspCpu {
     void jump(uint32_t target);
     void call_import(uint32_t stub_pc);
     void syscall(uint32_t code);
+
+    // Instructions that take more than a line. lwl/lwr and swl/swr move the two parts of a word that is not aligned.
+    void lwl(uint32_t t, uint32_t addr) { uint32_t s = (addr & 3) * 8; set(t, (r[t] & (0x00FFFFFFu >> s)) | (read32(addr & ~3u) << (24 - s))); }
+    void lwr(uint32_t t, uint32_t addr) { uint32_t s = (addr & 3) * 8; set(t, (r[t] & (0xFFFFFF00u << (24 - s))) | (read32(addr & ~3u) >> s)); }
+    void swl(uint32_t t, uint32_t addr) { uint32_t s = (addr & 3) * 8; write32(addr & ~3u, (read32(addr & ~3u) & (0xFFFFFF00u << s)) | (r[t] >> (24 - s))); }
+    void swr(uint32_t t, uint32_t addr) { uint32_t s = (addr & 3) * 8; write32(addr & ~3u, (read32(addr & ~3u) & (0x00FFFFFFu >> (24 - s))) | (r[t] << s)); }
+    void add_hilo(uint64_t p) { p += (uint64_t)hi << 32 | lo; lo = (uint32_t)p; hi = (uint32_t)(p >> 32); }
+    static uint32_t bitrev(uint32_t v) { uint32_t o = 0; for (int i = 0; i < 32; ++i) o |= (v >> i & 1u) << (31 - i); return o; }
+    // A rounded float as the bits of a 32-bit integer. As on a PSP, NaN and too large values give the largest one.
+    static float to_word(float v) { return std::bit_cast<float>(v < -2147483648.0f ? INT32_MIN : v < 2147483648.0f ? (int32_t)v : INT32_MAX); }
+    static void trap(uint32_t pc) { std::printf("[WARN] break at 0x%08X, where a PSP stops the game\n", pc); }
 };
 
 struct PspImportEntry { std::string library, nid, name; };

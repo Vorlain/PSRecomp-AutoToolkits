@@ -115,7 +115,7 @@ class PspElfRecompiler:
                 if pc in self.imports or pc - 4 in self.imports: continue
                 w = self._read_u32(pc)
                 if w >> 26 == 0x03:
-                    target = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+                    target = self._call_target(pc, w)
                     if in_code(target): starts.add(target)
                 elif lowers_sp(w): lowers.append(pc)
         bounds, funcs, inside = sorted(starts | {end for _, end in ranges}), {}, set()
@@ -127,7 +127,7 @@ class PspElfRecompiler:
                 funcs[fa] = pcs, run_on
                 if fa not in starts: insort(bounds, fa)   # keeps data read as code from piling up
                 inside.update(range(fa, end, 4))
-                targets = (self._branch_target(pc, self._read_u32(pc)) for pc in pcs)
+                targets = (find(pc, self._read_u32(pc)) for pc in pcs for find in (self._branch_target, self._call_target))
                 todo.extend(t for t in targets if t is not None and t not in inside and in_code(t))
         return dict(sorted(funcs.items()))
 
@@ -146,13 +146,16 @@ class PspElfRecompiler:
                 0x07: f'cpu.set({rd}, (uint32_t)((int32_t)cpu.r[{rt}] >> (cpu.r[{rs}] & 0x1F)));',
                 0x0A: f'if (cpu.r[{rt}] == 0) cpu.set({rd}, cpu.r[{rs}]);',
                 0x0B: f'if (cpu.r[{rt}] != 0) cpu.set({rd}, cpu.r[{rs}]);',
-                0x0C: f'cpu.syscall({(w >> 6) & 0xFFFFF}u);',
+                0x0C: f'cpu.syscall({(w >> 6) & 0xFFFFF}u);', 0x0D: f'cpu.trap(0x{pc:08X}u);', 0x0F: '/* sync */',
                 0x10: f'cpu.set({rd}, cpu.hi);', 0x11: f'cpu.hi = cpu.r[{rs}];',
                 0x12: f'cpu.set({rd}, cpu.lo);', 0x13: f'cpu.lo = cpu.r[{rs}];',
+                0x16: f'cpu.set({rd}, (uint32_t)std::countl_zero(cpu.r[{rs}]));', 0x17: f'cpu.set({rd}, (uint32_t)std::countl_one(cpu.r[{rs}]));',
                 0x18: f'{{ int64_t p = (int64_t)(int32_t)cpu.r[{rs}] * (int32_t)cpu.r[{rt}]; cpu.lo = (uint32_t)p; cpu.hi = (uint32_t)(p >> 32); }}',
                 0x19: f'{{ uint64_t p = (uint64_t)cpu.r[{rs}] * cpu.r[{rt}]; cpu.lo = (uint32_t)p; cpu.hi = (uint32_t)(p >> 32); }}',
-                0x1A: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] / (int32_t)cpu.r[{rt}]); cpu.hi = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] % (int32_t)cpu.r[{rt}]); }}',
-                0x1B: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = cpu.r[{rs}] / cpu.r[{rt}]; cpu.hi = cpu.r[{rs}] % cpu.r[{rt}]; }}',
+                0x1A: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] / (int32_t)cpu.r[{rt}]); cpu.hi = (uint32_t)((int64_t)(int32_t)cpu.r[{rs}] % (int32_t)cpu.r[{rt}]); }} else {{ cpu.lo = (int32_t)cpu.r[{rs}] < 0 ? 1u : 0xFFFFFFFFu; cpu.hi = cpu.r[{rs}]; }}',
+                0x1B: f'if (cpu.r[{rt}] != 0) {{ cpu.lo = cpu.r[{rs}] / cpu.r[{rt}]; cpu.hi = cpu.r[{rs}] % cpu.r[{rt}]; }} else {{ cpu.lo = cpu.r[{rs}] > 0xFFFF ? 0xFFFFFFFFu : 0xFFFFu; cpu.hi = cpu.r[{rs}]; }}',
+                0x1C: f'cpu.add_hilo((uint64_t)((int64_t)(int32_t)cpu.r[{rs}] * (int32_t)cpu.r[{rt}]));', 0x1D: f'cpu.add_hilo((uint64_t)cpu.r[{rs}] * cpu.r[{rt}]);',
+                0x2E: f'cpu.add_hilo(0 - (uint64_t)((int64_t)(int32_t)cpu.r[{rs}] * (int32_t)cpu.r[{rt}]));', 0x2F: f'cpu.add_hilo(0 - (uint64_t)cpu.r[{rs}] * cpu.r[{rt}]);',
                 0x20: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);', 0x21: f'cpu.set({rd}, cpu.r[{rs}] + cpu.r[{rt}]);',
                 0x22: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);', 0x23: f'cpu.set({rd}, cpu.r[{rs}] - cpu.r[{rt}]);',
                 0x24: f'cpu.set({rd}, cpu.r[{rs}] & cpu.r[{rt}]);', 0x25: f'cpu.set({rd}, cpu.r[{rs}] | cpu.r[{rt}]);',
@@ -172,20 +175,27 @@ class PspElfRecompiler:
             if fn == 0x20 and sa == 0x18: return f'cpu.set({rd}, (uint32_t)(int32_t)(int16_t)cpu.r[{rt}]);'
             if fn == 0x20 and sa == 0x02: return f'cpu.set({rd}, ((cpu.r[{rt}] & 0x00FF00FFu) << 8) | ((cpu.r[{rt}] >> 8) & 0x00FF00FFu));'
             if fn == 0x20 and sa == 0x03: return f'cpu.set({rd}, __builtin_bswap32(cpu.r[{rt}]));'
+            if fn == 0x20 and sa == 0x14: return f'cpu.set({rd}, cpu.bitrev(cpu.r[{rt}]));'
         if op == 0x11:  # COP1 FPU
             if rs == 0x00: return f'cpu.set({rt}, std::bit_cast<uint32_t>(cpu.f[{rd}]));'
+            if rs == 0x02 and rd != 31: return f'cpu.set({rt}, {0x3351 if rd == 0 else 0}u);'   # the version, and nothing
             if rs == 0x02: return f'cpu.set({rt}, (cpu.fcr31 & ~0x800000u) | (cpu.fcond ? 0x800000u : 0u));'  # bit 23: the compare flag
             if rs == 0x04: return f'cpu.f[{rd}] = std::bit_cast<float>(cpu.r[{rt}]);'
-            if rs == 0x06: return f'cpu.fcr31 = cpu.r[{rt}]; cpu.fcond = (cpu.fcr31 & 0x800000u) != 0;'
+            if rs == 0x06 and rd != 31: return '/* ctc1 to a read-only register */'
+            if rs == 0x06: return f'cpu.fcr31 = cpu.r[{rt}] & 0x181FFFFu; cpu.fcond = (cpu.fcr31 & 0x800000u) != 0;'
+            if rs == 0x10 and fn >= 0x30:   # c.cond.s: one bit each for less, equal and unordered (a NaN)
+                a, b = f'cpu.f[{rd}]', f'cpu.f[{rt}]'
+                tests = [t for bit, t in ((4, f'{a} < {b}'), (2, f'{a} == {b}'), (1, f'std::isunordered({a}, {b})')) if fn & bit]
+                return f'cpu.fcond = {" || ".join(tests) or "false"};'
             if rs == 0x10:
                 ft = {
                     0x00: f'cpu.f[{sa}] = cpu.f[{rd}] + cpu.f[{rt}];', 0x01: f'cpu.f[{sa}] = cpu.f[{rd}] - cpu.f[{rt}];',
                     0x02: f'cpu.f[{sa}] = cpu.f[{rd}] * cpu.f[{rt}];', 0x03: f'cpu.f[{sa}] = cpu.f[{rd}] / cpu.f[{rt}];',
                     0x04: f'cpu.f[{sa}] = std::sqrt(cpu.f[{rd}]);', 0x05: f'cpu.f[{sa}] = std::fabs(cpu.f[{rd}]);',
                     0x06: f'cpu.f[{sa}] = cpu.f[{rd}];', 0x07: f'cpu.f[{sa}] = -cpu.f[{rd}];',
-                    0x24: f'{{ float s = cpu.f[{rd}]; uint32_t rm = cpu.fcr31 & 3; cpu.f[{sa}] = std::bit_cast<float>((int32_t)(rm == 0 ? std::nearbyint(s) : rm == 1 ? std::trunc(s) : rm == 2 ? std::ceil(s) : std::floor(s))); }}',
-                    0x32: f'cpu.fcond = (cpu.f[{rd}] == cpu.f[{rt}]);', 0x3C: f'cpu.fcond = (cpu.f[{rd}] < cpu.f[{rt}]);',
-                    0x3E: f'cpu.fcond = (cpu.f[{rd}] <= cpu.f[{rt}]);',
+                    0x0C: f'cpu.f[{sa}] = cpu.to_word(std::nearbyint(cpu.f[{rd}]));', 0x0D: f'cpu.f[{sa}] = cpu.to_word(std::trunc(cpu.f[{rd}]));',
+                    0x0E: f'cpu.f[{sa}] = cpu.to_word(std::ceil(cpu.f[{rd}]));', 0x0F: f'cpu.f[{sa}] = cpu.to_word(std::floor(cpu.f[{rd}]));',
+                    0x24: f'{{ float s = cpu.f[{rd}]; uint32_t rm = cpu.fcr31 & 3; cpu.f[{sa}] = cpu.to_word(rm == 0 ? std::nearbyint(s) : rm == 1 ? std::trunc(s) : rm == 2 ? std::ceil(s) : std::floor(s)); }}',
                 }
                 if fn in ft: return ft[fn]
             if rs == 0x14 and fn == 0x20: return f'cpu.f[{sa}] = (float)std::bit_cast<int32_t>(cpu.f[{rd}]);'
@@ -212,10 +222,15 @@ class PspElfRecompiler:
             0x20: f'cpu.set({rt}, (uint32_t)(int32_t)(int8_t)cpu.read8(cpu.r[{rs}] + ({simm})));',
             0x21: f'cpu.set({rt}, (uint32_t)(int32_t)(int16_t)cpu.read16(cpu.r[{rs}] + ({simm})));',
             0x23: f'cpu.set({rt}, cpu.read32(cpu.r[{rs}] + ({simm})));',
+            0x22: f'cpu.lwl({rt}, cpu.r[{rs}] + ({simm}));', 0x26: f'cpu.lwr({rt}, cpu.r[{rs}] + ({simm}));',
             0x24: f'cpu.set({rt}, cpu.read8(cpu.r[{rs}] + ({simm})));', 0x25: f'cpu.set({rt}, cpu.read16(cpu.r[{rs}] + ({simm})));',
             0x28: f'cpu.write8(cpu.r[{rs}] + ({simm}), (uint8_t)cpu.r[{rt}]);',
             0x29: f'cpu.write16(cpu.r[{rs}] + ({simm}), (uint16_t)cpu.r[{rt}]);',
             0x2B: f'cpu.write32(cpu.r[{rs}] + ({simm}), cpu.r[{rt}]);',
+            0x2A: f'cpu.swl({rt}, cpu.r[{rs}] + ({simm}));', 0x2E: f'cpu.swr({rt}, cpu.r[{rs}] + ({simm}));',
+            0x2F: '/* cache */', 0x33: '/* pref */',
+            0x30: f'cpu.llbit = true; cpu.set({rt}, cpu.read32(cpu.r[{rs}] + ({simm})));',
+            0x38: f'if (cpu.llbit) cpu.write32(cpu.r[{rs}] + ({simm}), cpu.r[{rt}]); cpu.set({rt}, cpu.llbit);',
             0x31: f'cpu.f[{rt}] = std::bit_cast<float>(cpu.read32(cpu.r[{rs}] + ({simm})));',
             0x39: f'cpu.write32(cpu.r[{rs}] + ({simm}), std::bit_cast<uint32_t>(cpu.f[{rt}]));',
         }
@@ -226,6 +241,11 @@ class PspElfRecompiler:
         if op == 0x02: return ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
         if op in (0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17) or (op == 0x01 and rt < 4) or (op == 0x11 and rs == 0x08):
             return (pc + 4 + (sext16(w & 0xFFFF) << 2)) & 0xFFFFFFFF
+        return None
+
+    def _call_target(self, pc, w):   # of jal, and of bltzal, bgezal, bltzall and bgezall
+        if w >> 26 == 0x03: return ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+        if w >> 26 == 0x01 and (w >> 16) & 0x1C == 0x10: return (pc + 4 + (sext16(w & 0xFFFF) << 2)) & 0xFFFFFFFF
         return None
 
     def _statements(self, fa, bound):
@@ -242,7 +262,7 @@ class PspElfRecompiler:
             call = op == 0x03 or (op == 0x00 and fn == 0x09)
             always = (op in (0x04, 0x14) and rs == rt) or (op == 0x01 and rt in (1, 3) and rs == 0)
             leaves = op == 0x02 or (op == 0x00 and fn == 0x08) or always
-            slot = call or leaves or tgt is not None
+            slot = call or leaves or tgt is not None or self._call_target(pc, w) is not None
             called = called or call
             behind = leaves or (behind and w == 0 and pc not in targets)   # nothing runs on to here
             pcs.append(pc)
@@ -279,21 +299,24 @@ class PspElfRecompiler:
                     w = self._read_u32(pc)
                     op, rs, rt, rd, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, w & 0x3F
                     slot, tgt = self.lift_insn(pc + 4, self._read_u32(pc + 4)), self._branch_target(pc, w)
+                    likely = op >= 0x14 or (op in (0x01, 0x11) and rt & 2)   # the delay slot runs only if taken
+                    zero = f'((int32_t)cpu.r[{rs}] {">=" if rt & 1 else "<"} 0)'   # of bltz, bgez and their other forms
                     c.write(f'L_{pc:08X}:;\n')
+                    callee = self._call_target(pc, w)
+                    if callee is not None:
+                        call_s = f'cpu.call_import(0x{callee:08X}u);' if callee in self.imports else (f'sub_{callee:08X}(cpu);' if callee in funcs else f'cpu.call(0x{callee:08X}u);')
                     if op == 0x02: c.write(f'    {slot}\n    {goto(tgt)}\n')
-                    elif op == 0x03:
-                        tgt = ((pc + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
-                        call_s = f'cpu.call_import(0x{tgt:08X}u);' if tgt in self.imports else (f'sub_{tgt:08X}(cpu);' if tgt in funcs else f'cpu.call(0x{tgt:08X}u);')
-                        c.write(f'    cpu.r[31] = 0x{pc + 8:08X}u;\n    {slot}\n    {call_s}\n')
+                    elif op == 0x03: c.write(f'    cpu.r[31] = 0x{pc + 8:08X}u;\n    {slot}\n    {call_s}\n')
+                    elif callee is not None:   # these set ra even if not taken
+                        c.write(f'    {{ bool take = {zero}; cpu.r[31] = 0x{pc + 8:08X}u; ' + (f'if (take) {{ {slot} {call_s} }} }}\n' if likely else f'{slot} if (take) {call_s} }}\n'))
                     elif op == 0x00 and fn == 0x08:
                         c.write(f'    {slot}\n    return;\n' if rs == 31 else f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.jump(tgt); return; }}\n')
                     elif op == 0x00 and fn == 0x09:
                         c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; cpu.set({rd}, 0x{pc + 8:08X}u); {slot} cpu.call(tgt); }}\n')
                     elif tgt is not None:
                         if op == 0x11: cond = '(cpu.fcond)' if rt & 1 else '(!cpu.fcond)'
-                        else: cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op & 0x0F, f'((int32_t)cpu.r[{rs}] {">=" if rt & 1 else "<"} 0)')
-                        if op >= 0x14 or (op in (0x01, 0x11) and rt & 2):  # likely: the delay slot runs only if taken
-                            c.write(f'    if {cond} {{ {slot} {goto(tgt)} }}\n')
+                        else: cond = {0x04: f'(cpu.r[{rs}] == cpu.r[{rt}])', 0x05: f'(cpu.r[{rs}] != cpu.r[{rt}])', 0x06: f'((int32_t)cpu.r[{rs}] <= 0)', 0x07: f'((int32_t)cpu.r[{rs}] > 0)'}.get(op & 0x0F, zero)
+                        if likely: c.write(f'    if {cond} {{ {slot} {goto(tgt)} }}\n')
                         else: c.write(f'    {{ bool take = {cond}; {slot} if (take) {goto(tgt)} }}\n')
                     else: c.write(f'    {self.lift_insn(pc, w)}\n')
                 if run_on is not None: c.write(f'    cpu.jump(0x{run_on:08X}u);\n')
