@@ -1,5 +1,6 @@
 import os, sys, json, struct
 from bisect import bisect_right, insort
+from collections import Counter, defaultdict
 
 DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'nid_db.json')
 
@@ -274,9 +275,51 @@ class PspElfRecompiler:
             if leaves and last < pc: return pcs, pc, None
         return pcs, pc, None if call else pc   # nor does a call at the very end
 
+    def _groups(self, funcs):
+        """Lists of the functions to write as one, with each function in one list, and the addresses inside functions that
+        code jumps or calls to from another function, or calls from the same one.
+
+        Hand-written code does that. Functions that do and that lead back to each other are written as one: they may be a
+        loop, or one may call another that jumps back into it and returns for it."""
+        owner = {pc: fa for fa, (pcs, _) in funcs.items() for pc in pcs}
+        leads, back, middle, pairs, size = defaultdict(set), defaultdict(set), set(), set(), Counter()
+        for fa, (pcs, run_on) in funcs.items():
+            words = [(pc, self._read_u32(pc)) for pc in pcs]
+            jumps = {t for pc, w in words if owner.get(t := self._branch_target(pc, w)) != fa}
+            calls = {t for pc, w in words if (t := self._call_target(pc, w)) != pc + 8}
+            for t in (jumps | calls | {run_on}) & owner.keys():
+                leads[fa].add(owner[t])
+                back[owner[t]].add(fa)
+                if t not in funcs:
+                    middle.add(t)
+                    if owner[t] != fa: pairs.add((fa, owner[t]))
+        # Kosaraju's algorithm: functions that lead to each other get the same first one.
+        order, seen, first, todo = [], set(), {}, [(fa, False) for fa in funcs]
+        while todo:
+            fa, done = todo.pop()
+            if done: order.append(fa)
+            elif fa not in seen:
+                seen.add(fa)
+                todo += [(fa, True)] + [(t, False) for t in leads[fa]]
+        for fa in reversed(order):
+            todo = [fa]
+            for f in todo:   # grows as it goes
+                if f in first: continue
+                first[f] = fa
+                size[fa] += len(funcs[f][0])
+                todo.extend(back[f])
+        # shortcut: a larger group stays apart, so nothing in it returns for its caller. g++ would take too long on it, and
+        # so far only data read as code makes one.
+        join = {first[a] for a, b in pairs if first[a] == first[b] and size[first[a]] <= 10000}
+        groups = defaultdict(list)
+        for fa in funcs: groups[first[fa] if first[fa] in join else fa].append(fa)
+        return list(groups.values()), middle
+
     def generate(self, out_dir):
         os.makedirs(out_dir, exist_ok=True)
         funcs = self.discover_functions()
+        groups, middle = self._groups(funcs)
+        entries = sorted(middle.union(funcs))
         mem_meta = []
         for idx, (sv, fsz, msz, soff) in enumerate(self.segments):
             open(os.path.join(out_dir, f'seg_{idx}.bin'), 'wb').write(self.data[soff:soff + fsz])
@@ -284,18 +327,35 @@ class PspElfRecompiler:
 
         with open(os.path.join(out_dir, 'recompiled_game.h'), 'w', encoding='utf-8') as h:
             h.write(f'#pragma once\n#include "psp_runtime.h"\nconstexpr uint32_t PSP_GAME_ENTRY = 0x{self.entry:08X}u;\nconstexpr uint32_t PSP_GAME_GP = 0x{self.gp:08X}u;\nvoid psp_register_game_symbols(PspRuntime& rt);\n')
-            for fa in funcs: h.write(f'void sub_{fa:08X}(PspCpu& cpu);\n')
+            for fa in entries: h.write(f'void sub_{fa:08X}(PspCpu& cpu);\n')
 
         with open(os.path.join(out_dir, 'recompiled_game.cpp'), 'w', encoding='utf-8') as c:
             c.write('#include "recompiled_game.h"\n#include <bit>\n#include <cmath>\nvoid psp_register_game_symbols(PspRuntime& rt) {\n')
             for fn, sv, fsz, msz in mem_meta: c.write(f'    rt.load_segment("{fn}", 0x{sv:08X}u, 0x{fsz:X}u, 0x{msz:X}u);\n')
             for spc, (lib, nid, name) in sorted(self.imports.items()): c.write(f'    rt.register_import(0x{spc:08X}u, "{lib}", "{nid}", "{name}");\n')
-            for fa in funcs: c.write(f'    rt.register_func(0x{fa:08X}u, &sub_{fa:08X});\n')
+            for fa in entries: c.write(f'    rt.register_func(0x{fa:08X}u, &sub_{fa:08X});\n')
             c.write('}\n')
-            for fa, (pcs, run_on) in funcs.items():
-                c.write(f'void sub_{fa:08X}(PspCpu& cpu) {{\n')
-                labels = set(pcs)
-                goto = lambda t: f'goto L_{t:08X};' if t in labels else f'{{ cpu.jump(0x{t:08X}u); return; }}'
+            for group in groups:
+                fa, pcs = group[0], [pc for f in group for pc in funcs[f][0]]
+                labels, ends = set(pcs), {funcs[f][0][-1]: funcs[f][1] for f in group}
+                own = sorted(labels & middle | set(group))
+                several, leave, back = len(own) > 1, '', 'return;'
+                goto = lambda t: f'goto L_{t:08X};' if t in labels else f'{{ cpu.jump(0x{t:08X}u); {leave}{back} }}'
+                if several:
+                    c.write(f'static void from_{fa:08X}(PspCpu& cpu, uint32_t at) {{\n    switch (at) {{\n')
+                    for a in own: c.write(f'    case 0x{a:08X}u: goto L_{a:08X};\n')
+                    c.write('    }\n')
+                    # Calls inside are gotos, and so are the returns from them. All others are C++ calls and return as such.
+                    # shortcut: a function outside that is called from here cannot come back in and return for its caller, and
+                    # one that is jumped to may not change ra in the delay slot of its return. Both would need the address of
+                    # every return.
+                    returns = {pc + 8 for pc in pcs if self._call_target(pc, self._read_u32(pc)) in labels} & (labels | middle | funcs.keys())
+                    if returns:
+                        leave, back = 'at = cpu.r[31]; ', 'goto back;'
+                        c.write('back: switch (at) {\n')
+                        for a in sorted(returns): c.write(f'    case 0x{a:08X}u: {goto(a)}\n')
+                        c.write('    default: return;\n    }\n')
+                else: c.write(f'void sub_{fa:08X}(PspCpu& cpu) {{\n')
                 for pc in pcs:
                     w = self._read_u32(pc)
                     op, rs, rt, rd, fn = (w >> 26) & 0x3F, (w >> 21) & 0x1F, (w >> 16) & 0x1F, (w >> 11) & 0x1F, w & 0x3F
@@ -305,13 +365,13 @@ class PspElfRecompiler:
                     c.write(f'L_{pc:08X}:;\n')
                     callee = self._call_target(pc, w)
                     if callee is not None:   # to the next instruction, it only reads the address
-                        call_s = '{}' if callee == pc + 8 else f'cpu.call_import(0x{callee:08X}u);' if callee in self.imports else (f'sub_{callee:08X}(cpu);' if callee in funcs else f'cpu.call(0x{callee:08X}u);')
+                        call_s = '{}' if callee == pc + 8 else goto(callee) if several and callee in labels else f'cpu.call_import(0x{callee:08X}u);' if callee in self.imports else (f'sub_{callee:08X}(cpu);' if callee in funcs else f'cpu.call(0x{callee:08X}u);')
                     if op == 0x02: c.write(f'    {slot}\n    {goto(tgt)}\n')
                     elif op == 0x03: c.write(f'    cpu.r[31] = 0x{pc + 8:08X}u;\n    {slot}\n    {call_s}\n')
                     elif callee is not None:   # these set ra even if not taken
                         c.write(f'    {{ bool take = {zero}; cpu.r[31] = 0x{pc + 8:08X}u; ' + (f'if (take) {{ {slot} {call_s} }} }}\n' if likely else f'{slot} if (take) {call_s} }}\n'))
                     elif op == 0x00 and fn == 0x08:
-                        c.write(f'    {slot}\n    return;\n' if rs == 31 else f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.jump(tgt); return; }}\n')
+                        c.write(f'    {leave}{slot}\n    {back}\n' if rs == 31 else f'    {{ uint32_t tgt = cpu.r[{rs}]; {slot} cpu.jump(tgt); {leave}{back} }}\n')
                     elif op == 0x00 and fn == 0x09:
                         c.write(f'    {{ uint32_t tgt = cpu.r[{rs}]; cpu.set({rd}, 0x{pc + 8:08X}u); {slot} cpu.call(tgt); }}\n')
                     elif tgt is not None:
@@ -320,8 +380,10 @@ class PspElfRecompiler:
                         if likely: c.write(f'    if {cond} {{ {slot} {goto(tgt)} }}\n')
                         else: c.write(f'    {{ bool take = {cond}; {slot} if (take) {goto(tgt)} }}\n')
                     else: c.write(f'    {self.lift_insn(pc, w)}\n')
-                if run_on is not None: c.write(f'    cpu.jump(0x{run_on:08X}u);\n')
+                    if pc in ends: c.write(f'    {"return;" if ends[pc] is None else goto(ends[pc])}\n')
                 c.write('}\n')
+                if several:
+                    for a in own: c.write(f'void sub_{a:08X}(PspCpu& cpu) {{ from_{fa:08X}(cpu, 0x{a:08X}u); }}\n')
         return len(funcs), len(self.imports)
 
 if __name__ == '__main__':

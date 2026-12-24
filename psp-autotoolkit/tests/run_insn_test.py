@@ -174,6 +174,40 @@ here = FIN + len(FUNCS) * 4                                                     
 func('jal next', [r_type(RA, 0, T3, 0x21), i_type(0x04, A1, 0, 4), NOP, jal(here + 20), addiu(V0, V0, 1), addiu(V0, V0, 0x10), addiu(V0, V0, 2), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
 func('bgezal next function', [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, 0x11, 1), addiu(V0, V0, 1)])  # a case calls the next one too
 func('next function', [addiu(V0, V0, 0x10), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
+# Functions that jump or call into the middle of another, as hand-written code does.
+def beq0(rs, target, extra=0): return i_type(0x04, rs, 0, (target - (FIN + (len(FUNCS) + extra) * 4)) // 4 - 1)   # from the word `extra` of the next function
+func('shared', [addiu(V0, V0, 1), addiu(V0, V0, 2), addiu(V0, V0, 4), JR_RA, NOP])
+func('into the middle', [beq0(0, at['shared'] + 8), addiu(V0, V0, 0x10)])
+# A loop: the first runs on into the second, which jumps to the third, which goes back to the middle of the first.
+func('loop start', [addiu(V0, V0, 2), addiu(A1, A1, -1), addiu(V0, V0, 1)])
+func('loop part', [j(FIN + (len(FUNCS) + 2) * 4), NOP])
+func('loop end', [bne(A1, 0, -5), NOP, JR_RA, NOP])
+func('into its own middle', [r_type(RA, 0, T3, 0x21), i_type(0x01, 0, 0x11, 2), addiu(V0, V0, 1), r_type(T3, 0, RA, 0x21), addiu(V0, V0, 0x10), JR_RA, addiu(RA, 0, 0)])
+# A loop whose first function ends with a call, which to the generator never returns.
+func('call at the end of a part', [bne(A1, 0, 4), NOP, jal(at['frame']), addiu(A1, 0, 5)])
+func('part behind a call', [addiu(V0, 0, 1), addiu(V0, V0, 0x20), addiu(A1, A1, -1), bne(A1, 0, -8), NOP, JR_RA, NOP])
+# The first ends with a call into its own middle if a1 is below 0, and runs on into the second.
+func('call and run on', [r_type(RA, 0, T3, 0x21), beq0(0, FIN + (len(FUNCS) + 6) * 4, 1), NOP, addiu(V0, V0, 2), JR_RA, NOP, i_type(0x01, A1, 0x10, -4), addiu(V0, V0, 1)])
+func('behind call and run on', [addiu(V0, V0, 0x20), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
+# The same, with the first instruction of the second as the delay slot of that call.
+func('call before its slot', [r_type(RA, 0, T3, 0x21), beq0(0, FIN + (len(FUNCS) + 6) * 4, 1), NOP, addiu(V0, V0, 2), JR_RA, NOP, i_type(0x01, A1, 0x10, -4)])
+func('slot of that call', [addiu(V0, V0, 1), addiu(V0, V0, 0x20), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
+# The first ends with a call into the second if a1 is below 0, and runs on into the second, which the call returns to.
+# The second also has a call to where that call goes, which it never makes.
+func('call and run on there', [r_type(RA, 0, T3, 0x21), i_type(0x01, A1, 0x10, 4), addiu(V0, V0, 1)])
+func('there', [i_type(0x01, 0, 0x10, 2), addiu(V0, V0, 0x20), r_type(T3, 0, RA, 0x21), addiu(V0, V0, 2), JR_RA, NOP])
+# again calls itself through again by jump, with a1 = 0. Behind that call is an end that same end jumps to.
+func('again', [i_type(0x04, A1, 0, 8), NOP, r_type(RA, 0, T3, 0x21), jal(FIN + (len(FUNCS) + 11) * 4), addiu(A1, 0, 0), addiu(V0, V0, 1), r_type(T3, 0, RA, 0x21), JR_RA, NOP, JR_RA, NOP])
+func('again by jump', [beq0(0, at['again'], 0), NOP])
+func('same end', [r_type(RA, 0, T3, 0x21), beq0(0, at['again'] + 20, 1), NOP])
+# whole calls part, which by a1 returns to it (0), returns for it by jumping to its end (below 0), or goes on to a function
+# outside: tail (2), or the one t9 points to (1). tail back leads to part again, by pointer and with a1 - 1.
+func('tail', [addiu(V0, V0, 0x200), JR_RA, NOP])
+func('whole', [r_type(RA, 0, T3, 0x21), jal(FIN + (len(FUNCS) + 7) * 4), addiu(V0, V0, 1), addiu(V0, V0, 0x10), r_type(T3, 0, RA, 0x21), JR_RA, NOP])
+func('part', [i_type(0x01, A1, 0, -4), addiu(V0, V0, 0x100), beq0(A1, FIN + (len(FUNCS) + 9) * 4, 2), addiu(T0, A1, -2),
+              beq0(T0, at['tail'], 4), NOP, r_type(T9, 0, 0, 0x08), addiu(T9, 0, 0), NOP, JR_RA, NOP])
+func('tail back', li(T0, at['part']) + [r_type(T0, 0, 0, 0x08), addiu(A1, A1, -1)])
+func('tail back to the end', li(T0, at['part']) + [r_type(T0, 0, 0, 0x08), addiu(A1, 0, -1)])
 def run(name, *a1): return [addiu(V0, 0, 0), *(a1 or [NOP]), jal(at[name]), NOP]
 def run_ptr(name): return [addiu(V0, 0, 0)] + li(T9, at[name]) + [r_type(T9, 0, RA, 0x09), NOP]
 CASES += [('return before a branch target', run('early', addiu(A1, 0, 0)), 11), ('branch past a return', run('early', addiu(A1, 0, 1)), 22),
@@ -198,6 +232,19 @@ CASES += [(name + ' by pointer', run_ptr(name), want) for name, want in (
     ('target', 95), ('jumped over, no frame', 96), ('after bgez zero', 98), ('after beql zero', 98), ('after bgezal zero', 98), ('after bgezall zero', 98))]
 
 CASES += [(f'{name} {a1}', run(name, addiu(A1, 0, a1)), 0x111 if (a1 < 0) == (rt in (0x10, 0x12)) else 0x10 + (rt < 0x12)) for name, rt in LINKS for a1 in (-1, 1)]
+
+CASES += [(name, run(name, addiu(A1, 0, a1)), want) for name, a1, want in (
+    ('shared', 0, 7), ('into the middle', 0, 0x14), ('loop part', 0, 0), ('loop end', 0, 0), ('into its own middle', 0, 0x21),
+    ('call at the end of a part', 1, 0x20), ('call at the end of a part', 2, 0x40), ('call at the end of a part', 0, 12), ('part behind a call', 1, 0x21),
+    ('call and run on', -1, 0x23), ('call and run on', 0, 0x21), ('call before its slot', -1, 0x23), ('call before its slot', 0, 0x21),
+    ('call and run on there', -1, 0x25), ('call and run on there', 0, 0x23),
+    ('again', 1, 1), ('again', 0, 0), ('same end', 0, 1), ('part', 0, 0x100), ('tail back', 1, 0x100))]
+CASES += [('loop through another function', run('loop start', lui(A1, 0x40)), 0x400002)]              # deep recursion if it were calls
+CASES += [(f'whole: {name}', li(T9, at[to]) + run('whole', addiu(A1, 0, a1)), want) for name, a1, to, want in (
+    ('part returns', 0, 'tail', 0x111), ('part returns for it', -1, 'tail', 0x101), ('part goes on outside', 2, 'tail', 0x311),
+    ('part goes on by pointer', 1, 'tail', 0x311), ('part comes back by pointer', 1, 'tail back', 0x211),
+    ('part comes back and returns for it', 1, 'tail back to the end', 0x201))]
+CASES += [(name, [addiu(V0, 0, 0), jal(at[name]), r_type(RA, 0, T3, 0x21)], want) for name, want in (('behind call and run on', 0x20), ('slot of that call', 0x21), ('there', 0x22), ('tail back to the end', 0x100))]
 
 def game_code():
     checks = [words + li(T8, want) for _, words, want in CASES]
